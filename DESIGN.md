@@ -115,7 +115,8 @@ Choose tool → select files → preview/options → process → download. Each 
 - Frontend and backend live in separate folders. No database or user accounts in the first release.
 - `frontend/src/app/` owns application composition and routing when needed. `frontend/src/features/tool-catalog/` owns the catalog. Future PDF tools each get their own folder under `frontend/src/features/` and `backend/app/features/`.
 - Each PDF tool owns its UI, API interaction, validation, and processing logic. Put code in `shared/` only when multiple features genuinely need it. Shared modules may hold common UI primitives, styles, and backend file utilities once they are needed.
-- `backend/app/` owns Flask setup and health check. `backend/app/shared/` owns the progress reporter used by all available tools; `tests/` holds meaningful tests.
+- `backend/app/` owns Flask setup and health check. `backend/app/shared/` owns the progress reporter used by all available tools. `frontend/src/app/` also owns the shared site header, footer, and About section (`SiteChrome.tsx`). `frontend/src/shared/` holds the icon set, progress UI and upload helper, the usage-hint card, and global styles.
+- Per-feature backend tests live in `backend/tests/`. The root `tests/` folder is for cross-cutting tests; it currently also holds the Sign PDF endpoint tests.
 - All available tools use a shared progress ID for each request. The browser measures upload bytes with XMLHttpRequest and polls a short-lived Flask progress record during processing. Each feature reports completed files, page ranges, pages, or source pages at its own processing boundaries, plus final output writing. The UI keeps processing below 100% until the completed output response arrives. Polling is limited to roughly three requests per second; no elapsed-time estimate is presented. Cancellation signals the processing loop and each tool's request directory is removed as the request exits. Progress records expire after 15 minutes or are deleted by the client after success, error, or cancellation. Progress state is process-local and a multiworker deployment would need worker affinity or a shared store.
 - Do not silently change these technology or first-release scope decisions. Explain a blocker and propose the smallest adjustment before changing either.
 
@@ -140,10 +141,13 @@ Choose tool → select files → preview/options → process → download. Each 
 - Its frontend and backend logic live in dedicated feature modules; only proven reusable code is shared.
 - Input validation, safe temporary-file handling, cleanup, failure handling, and output naming are implemented.
 - Keyboard, screen-reader, responsive, loading, empty, success, and error states are verified.
-- Meaningful automated tests cover successful processing and important invalid or failure cases; README and catalog availability are updated.
+- Meaningful automated tests cover successful processing and important invalid or failure cases; FEATURES.md, TODO.md, and catalog availability are updated.
 - A user can complete the task end to end on supported file examples without an account.
 
 ## Change log
+- 2026-12-19: Brought documentation up to date: recorded the usage-hint and site UI changes below, described current shared frontend modules and test locations, and refreshed the folder READMEs. Moved per-tool instructions from README.md to FEATURES.md and started TODO.md as the single to-do list; README.md now covers only setup and checks. No code or scope change.
+- 2026-11-27: Refreshed the site shell. A shared `SiteChrome` module now provides a header with a keyboard-dismissable mobile menu, an About section explaining file handling and tool limits, and a footer that lists available tools by category from the catalog. The hero's tool count is derived from the catalog instead of hard-coded. Tool behavior is unchanged.
+- 2026-11-27: Added a shared `UsageHint` instruction card showing short numbered steps on eleven tool pages (Merge PDF, Split PDF, and PDF to Word keep their own instruction sidebars, which already cover these steps). Processing behavior is unchanged.
 - 2026-11-27: Added a per-page Sign PDF rotation angle and matching preview/PDF placement, with rotated-bound validation and a reset-to-zero control. Other tools are unchanged.
 - 2026-11-27: At the user's request, moved Sign PDF into the active release and implemented visual signatures using existing PDF.js, Pillow, and pypdf dependencies. This does not provide a cryptographic digital signature.
 - 2026-11-27: At the user's request, moved PDF to JPG page export into the active release while leaving embedded-image extraction for later. Reused browser PDF.js, Pillow, and Python `zipfile` for local rendering and ZIP packaging, with page-based conversion progress, shared upload and ZIP progress, validation, and no new dependency. Other tools are unchanged.
