@@ -57,7 +57,8 @@ Run both test commands plus the type-check before calling work done. There is no
 
 ## Git workflow
 
-- Branch from `main` as `feature/<tool-name>`, `fix/<topic>`, or `docs/<topic>`, then open one PR per feature.
+- Work directly on `main`, and push finished work straight to `origin/main`. Do not create feature branches or pull requests unless asked. (The user changed this on 2026-12-19; PRs #1–#18 used feature branches.)
+- Make one commit per finished change, after the tests and type-check pass.
 - Commit messages are short conventional commits: `feat: add Sign PDF tool`, `fix: ...`, `docs: ...`.
 
 ## Gotchas
