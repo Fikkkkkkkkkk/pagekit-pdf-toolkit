@@ -1,6 +1,7 @@
 """Local, text-first PDF to editable DOCX conversion."""
 
 import ctypes
+from contextlib import contextmanager, nullcontext
 import re
 from dataclasses import replace
 from io import BytesIO
@@ -12,19 +13,23 @@ from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
+from docx.parts.document import DocumentPart
 from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
-from PIL import Image
+from PIL import Image, ImageChops, ImageMath, ImageOps
 from pypdf import PdfReader, mult
 from pypdf.errors import PdfReadError
-from pypdf.generic import ContentStream
+from pypdf.generic import ArrayObject, ContentStream, NameObject, StreamObject
 
 from ...shared.progress import ProgressReporter
 
-from .drawings import page_drawings
-from .layout import TextLine, add_framed_line, add_repeated_header, bottom_page_number, centered_footer_number, decimal_list_lines, extract_lines, render_page, table_side_notes, top_right_header_line
+from .drawings import blended_picture, masked_picture, page_drawings
+from .layout import BASELINE, DESCENT, SINGLE_PITCH, TextLine, add_framed_line, add_repeated_header, add_section, bottom_page_number, centered_footer_number, extract_lines, has_columns, render_page, set_columns, table_side_notes, top_right_header_line, write_line
+from .lists import make_lists
+from .marks import mark_lines, write_marks
+from .prepare import is_scan, prepare
 from .validation import WordConversionError
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError)
@@ -39,14 +44,8 @@ def _page_size(page) -> tuple[float, float] | None:
 
 def _start_section(document, width_pt: float, height_pt: float, margins: dict):
     """Begin a new Word section (and page) of another size, keeping margins, header and footer."""
-    section = document.add_section(WD_SECTION.NEW_PAGE)
-    body = document.element.body
-    # python-docx closes the previous section with an extra empty paragraph, which can spill onto its own page.
-    # Move that section break into the previous page's last paragraph instead.
-    marker, previous = body[-2], body[-2].getprevious()
-    if previous is not None and previous.tag == qn("w:p"):
-        previous.get_or_add_pPr().append(marker.pPr.sectPr)
-        body.remove(marker)
+    section = add_section(document, WD_SECTION.NEW_PAGE)
+    set_columns(section, [])
     section.page_width, section.page_height = Pt(width_pt), Pt(height_pt)
     _set_side_margins(section, margins)
     return section
@@ -79,7 +78,7 @@ def _set_side_margins(section, margins: dict) -> None:
 
 def _add_numbered_footer(section, first_number: int, footer_line, page_height: float) -> None:
     """Use a Word PAGE field for a repeated sequence of source footer numbers."""
-    section.footer_distance = Pt(max(12, min(72, page_height - footer_line.y - footer_line.size * 0.7)))
+    section.footer_distance = Pt(max(12, min(72, page_height - footer_line.y - footer_line.size * DESCENT)))
     paragraph = section.footer.paragraphs[0]
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.space_before = paragraph.paragraph_format.space_after = Pt(0)
@@ -98,7 +97,9 @@ def _add_numbered_footer(section, first_number: int, footer_line, page_height: f
     field_run("begin")
     instruction = OxmlElement("w:instrText")
     instruction.text = " PAGE "
-    paragraph.add_run()._r.append(instruction)
+    code = paragraph.add_run()
+    code._r.append(instruction)
+    code.font.size = Pt(span.size)  # Word formats the updated number like its field code.
     field_run("separate")
     paragraph.add_run(str(first_number)).font.size = Pt(span.size)
     field_run("end")
@@ -108,7 +109,7 @@ def _add_numbered_footer(section, first_number: int, footer_line, page_height: f
         section._sectPr.append(numbering)
 
 
-Placement = tuple[float, float, float, float, tuple[float, float, float, float] | None, float]
+Placement = tuple[float, float, float, float, tuple[float, float, float, float] | None, float, bool, bool]
 
 
 def _bounds(matrix, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float, float, float]:
@@ -124,15 +125,15 @@ def _intersect(first, second):
 
 def _image_placements(page) -> dict[tuple[str, ...], list[Placement]]:
     """Where and how each image is drawn: (left, top, width, height) in points from the crop box's
-    top-left, the visible part of the image as (left, top, right, bottom) fractions, and its opacity.
+    top-left, the visible part of the image as (left, top, right, bottom) fractions, its opacity, whether a soft mask fades it, and whether it is multiplied onto the page.
 
     Keys follow pypdf's page.images names: ("/Im0",) or a form path such as ("/Fm0", "/Im0").
-    shortcut: only rectangular clips and constant opacity are applied; soft masks and blend modes are not.
+    shortcut: only rectangular clips, constant opacity and the Multiply blend mode are applied.
     """
     placements: dict[tuple[str, ...], list[Placement]] = {}
     crop_left, crop_top = float(page.cropbox.left), float(page.cropbox.top)
 
-    def walk(content, resources, ctm, clip, group_alpha: float, path: tuple[str, ...], depth: int) -> None:
+    def walk(content, resources, ctm, clip, group_alpha: float, path: tuple[str, ...], depth: int, faded: bool = False, multiplied: bool = False) -> None:
         if content is None or depth > 8:
             return
         resources = resources.get_object() if resources is not None else {}
@@ -140,16 +141,21 @@ def _image_placements(page) -> dict[tuple[str, ...], list[Placement]]:
         xobjects = xobjects.get_object() if xobjects is not None else {}
         states = resources.get("/ExtGState")
         states = states.get_object() if states is not None else {}
-        stack, alpha, last_rect, inline_count = [], 1.0, None, 0
+        stack, alpha, last_rect, inline_count, masked, multiply = [], 1.0, None, 0, False, False
         for operands, operator in content.operations:
             if operator == b"q":
-                stack.append((ctm, clip, alpha))
+                stack.append((ctm, clip, alpha, masked, multiply))
             elif operator == b"Q" and stack:
-                ctm, clip, alpha = stack.pop()
+                ctm, clip, alpha, masked, multiply = stack.pop()
             elif operator == b"cm" and len(operands) == 6:
                 ctm = mult([float(value) for value in operands], ctm)
             elif operator == b"gs" and operands and operands[0] in states:
-                alpha = float(states[operands[0]].get_object().get("/ca", alpha))
+                chosen = states[operands[0]].get_object()
+                alpha = float(chosen.get("/ca", alpha))
+                if "/SMask" in chosen:
+                    masked = chosen["/SMask"] != "/None"
+                if "/BM" in chosen:
+                    multiply = chosen["/BM"] == "/Multiply"
             elif operator == b"re" and len(operands) == 4:
                 x, y, width, height = (float(value) for value in operands)
                 last_rect = _bounds(ctm, x, y, x + width, y + height)
@@ -177,22 +183,25 @@ def _image_placements(page) -> dict[tuple[str, ...], list[Placement]]:
                         fractions = ((shown[0] - full[0]) / width, (full[3] - shown[3]) / height, (shown[2] - full[0]) / width, (full[3] - shown[1]) / height)
                     elif shown != full:
                         shown = full  # Rotated or flipped: place it uncropped rather than guess the visible part.
-                    placements.setdefault(key, []).append((shown[0] - crop_left, crop_top - shown[3], shown[2] - shown[0], shown[3] - shown[1], fractions, group_alpha * alpha))
+                    placements.setdefault(key, []).append((shown[0] - crop_left, crop_top - shown[3], shown[2] - shown[0], shown[3] - shown[1], fractions, group_alpha * alpha, faded or masked, multiplied or multiply))
                 elif kind == "/Form":
                     matrix = mult([float(value) for value in xobject.get("/Matrix", [1, 0, 0, 1, 0, 0])], ctm)
                     box = xobject.get("/BBox")
                     form_clip = _intersect(_bounds(matrix, *(float(value) for value in box)), clip) if box is not None else clip
-                    walk(ContentStream(xobject, page.pdf), xobject.get("/Resources", resources), matrix, form_clip, group_alpha * alpha, key, depth + 1)
+                    walk(ContentStream(xobject, page.pdf), xobject.get("/Resources", resources), matrix, form_clip, group_alpha * alpha, key, depth + 1, faded or masked, multiplied or multiply)
 
     walk(page.get_contents(), page.get("/Resources"), [1, 0, 0, 1, 0, 0], None, 1.0, (), 0)
     return placements
+
+
+STACK_STEP = 1024  # Word stacks drawings whose heights differ by less in any order it likes, and one at 0 on top.
 
 
 def _float_picture(paragraph, image_stream: BytesIO, left: float, top: float, width: float, height: float, order: int) -> None:
     """Add a picture behind the text at its PDF position, so it never pushes text onto new pages."""
     inline = paragraph.add_run().add_picture(image_stream, width=Pt(width), height=Pt(height))._inline
     anchor = parse_xml(
-        f'<wp:anchor {nsdecls("wp")} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{order}" '
+        f'<wp:anchor {nsdecls("wp")} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{(order + 1) * STACK_STEP}" '
         'behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
         f'<wp:positionH relativeFrom="page"><wp:posOffset>{round(left * 12700)}</wp:posOffset></wp:positionH>'
         f'<wp:positionV relativeFrom="page"><wp:posOffset>{round(top * 12700)}</wp:posOffset></wp:positionV></wp:anchor>'
@@ -215,6 +224,7 @@ def _float_shapes(paragraph, shapes) -> None:
     if not shapes:
         return
     shape_id = paragraph.part.next_id
+    paragraph.part._last_id += len(shapes) - 1
 
     def emu(value: float) -> int:
         return round(value * 12700)
@@ -233,7 +243,7 @@ def _float_shapes(paragraph, shapes) -> None:
         outline = f'<a:ln w="{emu(line[2])}">{colour(line)}</a:ln>' if line else "<a:ln><a:noFill/></a:ln>"
         drawing = parse_xml(
             f'<w:drawing {nsdecls("w", "wp", "a")} xmlns:wps="{WPS}">'
-            f'<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{order + 1}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
+            f'<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{(order + 1) * STACK_STEP}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
             '<wp:simplePos x="0" y="0"/>'
             f'<wp:positionH relativeFrom="page"><wp:posOffset>{emu(left)}</wp:posOffset></wp:positionH>'
             f'<wp:positionV relativeFrom="page"><wp:posOffset>{emu(top)}</wp:posOffset></wp:positionV>'
@@ -249,15 +259,85 @@ def _float_shapes(paragraph, shapes) -> None:
         paragraph.add_run()._r.append(drawing)
 
 
-def _add_images(document: Document, page, first_paragraph, available_width: float, available_height: float) -> None:
-    names = list(page.images.keys())
-    if not names:
-        return
-    try:
-        placements = _image_placements(page)
-    except Exception:
-        placements = None  # Unreadable drawing instructions: fall back to images after the page text.
-    drawn = 0  # Later-drawn images stack above earlier ones, as in the PDF.
+def _bring_forward(paragraph, lines) -> None:
+    """Put drawings with no text over them in front of the text: Word gives a click on one behind it to the text."""
+    # What must stay on top, as (left, top, right, bottom), less 1 pt all round: touching is not covering.
+    covered = [
+        (span.x + 1, span.y - span.size * 0.75 + 1, span.x + span.width - 1, span.y + span.size * 0.25 - 1)
+        for line in _all_lines(lines) for span in line.spans if span.text.strip()
+    ]
+    for drawing in reversed(paragraph._p.xpath(".//wp:anchor[@behindDoc='1']")):
+        left, top = (int(value.text) / 12700 for value in drawing.iter(qn("wp:posOffset")))
+        extent = drawing.find(qn("wp:extent"))
+        box = (left, top, left + int(extent.get("cx")) / 12700, top + int(extent.get("cy")) / 12700)
+        # Word can shift a line's words a little: a small mark right beside them could then hide a letter.
+        near = 18 if min(box[2] - box[0], box[3] - box[1]) < 20 else 0
+        if any(box[0] - near < other[2] and other[0] < box[2] + near and box[1] < other[3] and other[1] < box[3] for other in covered):
+            covered.append(box)  # A later drawing left behind the text must not end up under an earlier one.
+        else:
+            drawing.set("behindDoc", "0")
+
+
+def _float_note(document, anchor, line) -> None:
+    """A side note or sideways text as a text box at its PDF position: unlike a frame, it never moves the page's text."""
+    shape_id = anchor.part.next_id
+    height = line.size * SINGLE_PITCH
+    if line.rotation:
+        span = line.spans[0]
+        # A sideways line's box: its x is the left of the glyphs, and it reads down (270) or up (90) from one end.
+        length = span.width * 1.1 + span.size
+        box = (span.x - (height - span.size) / 2, span.y - (length - span.width if line.rotation == 90 else 0), height, length)
+    else:
+        box = (line.x, line.y - height * BASELINE, (line.x_end - line.x) * 1.1 + line.size, height)
+    box = [round(value * 12700) for value in box]
+    direction = {90: ' vert="vert270"', 270: ' vert="vert"'}.get(line.rotation, "")
+    drawing = parse_xml(
+        f'<w:drawing {nsdecls("w", "wp", "a")} xmlns:wps="{WPS}">'
+        f'<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{(shape_id + 5000) * STACK_STEP}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+        '<wp:simplePos x="0" y="0"/>'
+        f'<wp:positionH relativeFrom="page"><wp:posOffset>{box[0]}</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="page"><wp:posOffset>{box[1]}</wp:posOffset></wp:positionV>'
+        f'<wp:extent cx="{box[2]}" cy="{box[3]}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+        f'<wp:docPr id="{shape_id}" name="Note {shape_id}"/><wp:cNvGraphicFramePr/>'
+        f'<a:graphic><a:graphicData uri="{WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr>'
+        f'<a:xfrm><a:off x="0" y="0"/><a:ext cx="{box[2]}" cy="{box[3]}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>'
+        f'<wps:txbx><w:txbxContent/></wps:txbx><wps:bodyPr{direction} wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"/></wps:wsp></a:graphicData></a:graphic>'
+        '</wp:anchor></w:drawing>'
+    )
+    paragraph = document.add_paragraph()
+    paragraph.paragraph_format.space_before = paragraph.paragraph_format.space_after = Pt(0)
+    paragraph.paragraph_format.line_spacing = Pt(height)
+    write_line(paragraph, line)
+    next(drawing.iter(qn("w:txbxContent"))).append(paragraph._p)
+    anchor.add_run()._r.append(drawing)
+
+
+def _as_shade(picture: Image.Image) -> Image.Image:
+    """A picture the PDF multiplies onto the page, as a see-through one: white adds nothing, as in the PDF.
+    Exact over white; over a colour it is the closest Word can show, having no blend modes."""
+    red, green, blue, alpha = picture.split()
+    strength = ImageOps.invert(ImageChops.darker(ImageChops.darker(red, green), blue))
+    colours = [ImageMath.lambda_eval(lambda args: args["convert"](255 - (255 - args["c"]) * 255 / args["max"](args["s"], 1), "L"), c=channel, s=strength) for channel in (red, green, blue)]
+    return Image.merge("RGBA", (*colours, ImageChops.multiply(alpha, strength)))
+
+
+def _read_page(page) -> tuple[tuple[list[TextLine], bool], str, tuple[list, dict | None]]:
+    """Everything the converter needs from a page's drawing instructions: its lines, plain text, and images' names and places."""
+    with _parsed_once(page):
+        lines, had_text, text = extract_lines(page)
+        names, placements = list(page.images.keys()), None
+        if names:
+            try:
+                placements = _image_placements(page)
+            except Exception:
+                pass  # Unreadable drawing instructions: fall back to images after the page text.
+    return (lines, had_text), text, (names, placements)
+
+
+def _add_images(document: Document, page, images: tuple[list, dict | None], first_paragraph, available_width: float, available_height: float, drawn: int = 0, pdf_page=None) -> None:
+    """drawn: how many drawings already lie under the images."""
+    names, placements = images
+    blended = False
     for image_name in names:
         key = tuple(image_name) if isinstance(image_name, list) else (image_name,)
         boxes = None if placements is None else [box for box in placements.get(key, []) if box[2] >= 2 and box[3] >= 2]
@@ -276,7 +356,17 @@ def _add_images(document: Document, page, first_paragraph, available_width: floa
                 image_stream.seek(0)
                 document.add_picture(image_stream, width=Inches(max(min(width_px / 96, available_width, available_height * width_px / height_px), 0.1)))
                 continue
-            for left, top, width, height, fractions, alpha in boxes:
+            for left, top, width, height, fractions, alpha, masked, multiply in boxes:
+                if (multiply or blended and (masked or alpha < 0.99)) and pdf_page is not None:
+                    blended = True  # A see-through picture drawn over a blended one is already in it.
+                    drawn += 1
+                    _float_picture(first_paragraph, *blended_picture(pdf_page, left, top, width, height), drawn)
+                    continue
+                faded = masked_picture(pdf_page, left, top, width, height) if masked and pdf_page is not None else None
+                if faded is not None:
+                    drawn += 1
+                    _float_picture(first_paragraph, *faded, drawn)
+                    continue
                 shown = picture
                 if fractions is not None:
                     w, h = picture.size
@@ -284,10 +374,12 @@ def _add_images(document: Document, page, first_paragraph, available_width: floa
                 if alpha < 0.99:
                     shown = shown.convert("RGBA")
                     shown.putalpha(shown.getchannel("A").point(lambda value: round(value * alpha)))
+                if multiply:
+                    shown = _as_shade(shown.convert("RGBA"))
                 image_stream = BytesIO()
                 shown.save(image_stream, format="PNG")
                 image_stream.seek(0)
-                drawn += 1
+                drawn += 1  # Later-drawn images stack above earlier ones, as in the PDF.
                 _float_picture(first_paragraph, image_stream, left, top, width, height, drawn)
         except Exception:
             # Keep the omission visible instead of claiming every image was preserved.
@@ -337,22 +429,26 @@ def _mark_headings(document) -> None:
     for paragraph in document.paragraphs:
         pPr = paragraph._p.pPr
         runs = [run for run in paragraph.runs if run.text.strip()]
-        if runs and not (pPr is not None and (pPr.find(qn("w:framePr")) is not None or pPr.numPr is not None)) and paragraph.style.name == "Normal":
+        if runs and not (pPr is not None and (pPr.find(qn("w:framePr")) is not None or pPr.numPr is not None and not pPr.numPr.ilvl.val)) and (pPr is None or pPr.style in (None, "Normal")):
             body.append((paragraph, runs))
     sizes: dict[float, int] = {}
+    smallest = []  # Each paragraph's smallest size.
     for _paragraph, runs in body:
-        for run in runs:
-            sizes[_run_size(run, 11)] = sizes.get(_run_size(run, 11), 0) + len(run.text)
+        run_sizes = [_run_size(run, 11) for run in runs]
+        smallest.append(min(run_sizes))
+        for run, size in zip(runs, run_sizes):
+            sizes[size] = sizes.get(size, 0) + len(run.text)
     if not sizes:
         return
     body_size = max(sizes, key=sizes.get)
     candidates = []
-    for paragraph, runs in body:
+    for (paragraph, runs), size in zip(body, smallest):
+        if size < body_size - 0.5:
+            continue
         text = paragraph.text.strip()
-        size = min(_run_size(run, 11) for run in runs)
         bold = all(run.bold for run in runs)
         if (
-            2 <= len(text) <= 100 and len(paragraph._p.xpath(".//w:br")) <= 1 and not paragraph._p.xpath(".//w:drawing")
+            2 <= len(text) <= 100 and len(paragraph._p.xpath(".//w:br")) <= 1 and not paragraph._p.xpath(".//wp:inline")
             and re.search(r"[A-Za-z]", text) and not re.search(r"[.,;:]$|\t\s*\S+$", text)
             and (size >= body_size + 1.5 or bold and size >= body_size - 0.5)
         ):
@@ -360,10 +456,24 @@ def _mark_headings(document) -> None:
     # Sizes used by several headings set the levels; a one-off size (cover text) ranks with the next size down.
     counts = [size for _paragraph, size in candidates]
     ranks = sorted({size for size in counts if counts.count(size) > 1}, reverse=True)
-    used = set()
+    depths = {}  # 1.2 is two levels deep, 1.2.3 three.
+    for paragraph, _size in candidates:
+        listed = paragraph._p.pPr.numPr if paragraph._p.pPr is not None else None
+        numbering = re.match(r"\d+((?:\.\d+)+)", paragraph.text.strip())
+        if listed is not None or numbering:
+            depths[id(paragraph)] = listed.ilvl.val + 1 if listed is not None else numbering.group(1).count(".") + 1
+    numbered_size = max((size for paragraph, size in candidates if id(paragraph) in depths), default=0)
+    used, last_depth = set(), 1
     for paragraph, size in candidates:
-        numbering = re.match(r"\d+((?:\.\d+)+)", paragraph.text.strip())  # 1.2.3: one level deeper per part
-        level = min(sum(rank > size for rank in ranks) + (numbering.group(1).count(".") - 1 if numbering else 0), 5) + 1
+        if id(paragraph) in depths:
+            level = last_depth = depths[id(paragraph)]
+        elif not depths:
+            level = sum(rank > size for rank in ranks) + 1
+        elif size > numbered_size or paragraph.text.isupper():
+            level = last_depth = 1  # A chapter title over the numbered sections.
+        else:
+            level = last_depth + 1
+        level = min(level, 6)
         paragraph.style = document.styles[f"Heading {level}"]
         used.add(level)
     for level in used:
@@ -375,6 +485,25 @@ def _mark_headings(document) -> None:
                 for setting in list(child):
                     if setting.tag != qn("w:outlineLvl"):
                         child.remove(setting)
+
+
+def _mark_right_to_left(document) -> None:
+    """Make all-Arabic paragraphs right-to-left ones, so Word's cursor, punctuation and alignment follow the text."""
+    for element in document.element.body.iter(qn("w:p")):
+        if element.find(".//" + qn("w:rtl")) is None:
+            continue
+        paragraph = Paragraph(element, document._body)
+        runs = [run for run in paragraph.runs if run.text.strip()]
+        if not runs or not all(run.font.rtl for run in runs) or element.find(".//" + qn("w:tab")) is not None:
+            continue
+        settings = paragraph.paragraph_format
+        # In a right-to-left paragraph Word reads "left" as the side where lines start.
+        settings.left_indent, settings.right_indent = settings.right_indent, settings.left_indent
+        settings.alignment = {WD_ALIGN_PARAGRAPH.LEFT: WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT: WD_ALIGN_PARAGRAPH.LEFT}.get(settings.alignment, settings.alignment)
+        element.get_or_add_pPr().insert_element_before(
+            OxmlElement("w:bidi"), "w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing", "w:mirrorIndents", "w:suppressOverlap",
+            "w:jc", "w:textDirection", "w:textAlignment", "w:textboxTightWrap", "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange",
+        )
 
 
 def _sideways_from_pdfium(pdf_page, old_lines, crop_left: float, crop_top: float) -> list:
@@ -465,7 +594,10 @@ def _picture_symbol_text(lines, pdf_page) -> None:
         top, bottom = group[0].y - size * 0.95, group[0].y + size * 0.35
         crop = page_image.crop(tuple(round(value * SYMBOL_SCALE) for value in (left, top, right, bottom)))
         stream = BytesIO()
-        crop.save(stream, "PNG")
+        # Only the ink, so the picture's paper cannot hide a table border it touches.
+        ink = Image.new("RGBA", crop.size, f"#{group[0].color or '000000'}")
+        ink.putalpha(ImageOps.invert(crop.convert("L")))
+        ink.save(stream, "PNG")
         stream.seek(0)
         first = group[0]
         first.text, first.width = "".join(span.text for span in group), right - left
@@ -474,10 +606,52 @@ def _picture_symbol_text(lines, pdf_page) -> None:
         line.spans = [span for span in line.spans if span is first or all(span is not other for other in group)]
 
 
+def _pieces(lines) -> list[TextLine]:
+    """Lines cut where their texts stand apart, as the labels of a chart do."""
+    pieces: list[TextLine] = []
+    for line in lines:
+        last = None
+        for span in sorted(line.spans, key=lambda span: span.x):
+            if last is None or span.x - (last.x + last.width) > span.size * 0.8:
+                pieces.append(TextLine([], note=True))
+            pieces[-1].spans.append(replace(span, column_start=""))
+            last = span
+    return pieces
+
+
 def _in_any(line, boxes) -> bool:
     if line.rotation:
         return any(left - 2 <= line.x <= right + 2 and top - 2 <= line.y <= bottom + 2 for left, top, right, bottom in boxes)
     return any(left - 2 <= line.x and line.x_end <= right + 2 and top - 2 <= line.y - line.size * 0.7 and line.y <= bottom + 2 for left, top, right, bottom in boxes)
+
+
+@contextmanager
+def _parsed_once(page):
+    """Within this block the page's drawing instructions, which pypdf parses anew for every use, are parsed one time."""
+    contents = page.get("/Contents")
+    if not isinstance(contents, (ArrayObject, StreamObject)):
+        yield
+        return
+    original = page.raw_get("/Contents")
+    parsed = ContentStream(contents, page.pdf, "bytes")
+    page[NameObject("/Contents")] = parsed
+    page.get_contents = lambda: parsed
+    try:
+        yield
+    finally:
+        page[NameObject("/Contents")] = original
+        del page.get_contents
+
+
+class _CountingPart(DocumentPart):
+    """python-docx searches the whole document for the next free drawing number, slower with every drawing; count instead."""
+
+    _last_id = 0
+
+    @property
+    def next_id(self) -> int:
+        self._last_id += 1
+        return self._last_id
 
 
 def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> BytesIO:
@@ -491,22 +665,39 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
         if progress:
             progress.start(2 * len(reader.pages) + 1, "Reading source pages")
 
-        page_text: list[str] = []
-        for number, page in enumerate(reader.pages, start=1):
+        data = source.read_bytes()
+        try:
+            # Opened from memory, so no file handle keeps the private temp folder from being deleted.
+            drawn_pdf = pdfium.PdfDocument(data)
+        except Exception:
+            drawn_pdf = None  # Scans and vector drawings are left out; text and images still convert.
+        pages = []
+        scans: list[int] = []
+        for number, page in enumerate(reader.pages):
             if progress:
                 progress.check()
-            text = page.extract_text() or ""
-            if len(re.findall(r"\w", text)) < MIN_PAGE_TEXT_CHARS and page.images.keys():
-                raise WordConversionError(
-                    f"Page {number} appears scanned or image-only. OCR is not available yet; choose a PDF with selectable text."
-                )
-            page_text.append(text)
+            pages.append(_read_page(page))
+            _extraction, text, (image_names, _placements) = pages[-1]
+            if len(re.findall(r"\w", text)) < MIN_PAGE_TEXT_CHARS and image_names or drawn_pdf is not None and is_scan(page, drawn_pdf[number]):
+                scans.append(number)
             if progress:
                 progress.advance("Reading source pages")
+        if progress and scans:
+            progress.update("Reading scanned pages", len(pages), 2 * len(pages) + 1 + len(scans))
+        prepared = prepare(data, reader, scans, progress)
+        if prepared is not data:
+            data = prepared
+            reader = PdfReader(BytesIO(data), strict=False)
+            pages = [_read_page(page) for page in reader.pages]
+            if drawn_pdf is not None:
+                drawn_pdf.close()
+                drawn_pdf = pdfium.PdfDocument(data)
+        extractions, page_text, page_images = zip(*pages)
         if not any(re.search(r"\w", text) for text in page_text):
-            raise WordConversionError("This PDF has no extractable text. OCR is not available yet; choose a PDF with selectable text.")
+            raise WordConversionError("No readable text was found in this PDF. If it is a scan, try a clearer one.")
 
         document = Document()
+        document.part.__class__ = _CountingPart
         first_page = reader.pages[0]
         section = document.sections[0]
         first_size = _page_size(first_page)
@@ -518,15 +709,15 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
 
         if progress:
             progress.set_phase("Inspecting page layout")
-        extractions = [extract_lines(page) for page in reader.pages]
-        # Sideways text (such as a book spine) is pinned in frames, outside the page's text flow.
+        page_numbers = {page.indirect_reference.idnum: number for number, page in enumerate(reader.pages)}
+        for page, (lines, _) in zip(reader.pages, extractions):
+            mark_lines(page, lines, page_numbers)
+        # Sideways text (such as a book spine) is placed in text boxes, outside the page's text flow.
         # So are notes beside a table, which would otherwise be stacked under it.
-        sideways = [[line for line in lines if line.rotation] + table_side_notes(lines) for lines, _ in extractions]
+        sideways = [[line for line in lines if line.rotation or line.note] + table_side_notes([line for line in lines if not line.note]) for lines, _ in extractions]
         extractions = [([line for line in lines if not any(line is pinned for pinned in pinned_lines)], had_text) for (lines, had_text), pinned_lines in zip(extractions, sideways)]
         margins = _text_margins(reader.pages, extractions)
         _set_side_margins(section, margins)
-        numbered_lines = decimal_list_lines(extractions)
-        list_num_id = document.styles["List Number"]._element.pPr.numPr.numId.val if numbered_lines else None
         header_candidates = [
             top_right_header_line(lines, float(page.cropbox.width), float(page.cropbox.height))
             for page, (lines, _) in zip(reader.pages, extractions)
@@ -551,7 +742,7 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
             # Word moves the body below a header even when the section's top
             # margin is smaller. Measure the first paragraph from that body
             # origin so the PDF's top offset is not applied twice.
-            body_top_pt = max(body_top_pt, section.header_distance.pt + header_candidates[0].size * 0.85)
+            body_top_pt = max(body_top_pt, section.header_distance.pt + header_candidates[0].size * SINGLE_PITCH)
         footer_candidates = [
             centered_footer_number(lines, float(page.cropbox.width), float(page.cropbox.height))
             for page, (lines, _) in zip(reader.pages, extractions)
@@ -569,27 +760,26 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
             update_fields.set(qn("w:val"), "true")
             document.settings._element.append(update_fields)
 
-        try:
-            # Opened from memory, so no file handle keeps the private temp folder from being deleted.
-            drawn_pdf = pdfium.PdfDocument(source.read_bytes())
-        except Exception:
-            drawn_pdf = None  # Vector drawings are left out; text and images still convert.
         body = document.element.body
+        page_starts = {}
         for index, (page, text, extraction) in enumerate(zip(reader.pages, page_text, extractions)):
             if progress:
                 progress.check()
             size = _page_size(page)
-            new_section = index > 0 and size is not None and (round(size[0]), round(size[1])) != (round(section.page_width.pt), round(section.page_height.pt))
+            section = document.sections[-1]  # Two-column text adds sections of its own.
+            size = size or (section.page_width.pt, section.page_height.pt)
+            new_section = index > 0 and ((round(size[0]), round(size[1])) != (round(section.page_width.pt), round(section.page_height.pt)) or has_columns(section))
             if new_section:
                 section = _start_section(document, *size, margins)
             available_width = section.page_width.inches - section.left_margin.inches - section.right_margin.inches
             available_height = section.page_height.inches - section.top_margin.inches - section.bottom_margin.inches
             page_start = len(body) - 1  # New content goes before the final section properties.
             drawings, drawing_boxes, shapes = [], [], []
-            if drawn_pdf is not None and not page.rotation % 360:  # shortcut: rotated pages keep no drawings, until a sample needs them.
+            if drawn_pdf is not None:
                 try:
-                    skip = [(line.table.xs[0], line.table.tops[0], line.table.xs[-1], line.table.tops[-1]) for line in extraction[0] if line.table]
-                    drawings, drawing_boxes, shapes, samples = page_drawings(drawn_pdf[index], float(page.cropbox.left), float(page.cropbox.top), skip + _covering_boxes(page))
+                    skip = [(line.table.xs[0] - 2, line.table.tops[0] - 2, line.table.xs[-1] + 2, line.table.tops[-1] + 2) for line in extraction[0] if line.table]
+                    underlined = [(span.x, span.y, span.x + span.width) for line in extraction[0] for span in line.spans if span.underline]
+                    drawings, drawing_boxes, shapes, samples = page_drawings(drawn_pdf[index], float(page.cropbox.left), float(page.cropbox.top), skip + _covering_boxes(page), underlined)
                     _restore_light_text(extraction[0], samples)
                 except Exception:
                     drawings, drawing_boxes, shapes = [], [], []
@@ -605,9 +795,9 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
                 except Exception:
                     pass  # The codes stay as text: Word shows boxes, as before.
             if drawing_boxes:
-                # Text inside a chart or drawn cover is part of its picture.
+                # Text inside a chart or drawn cover sits over its picture, each piece in a text box at its place.
+                sideways[index] += _pieces(line for line in extraction[0] if line.table is None and _in_any(line, drawing_boxes))
                 extraction = ([line for line in extraction[0] if line.table is not None or not _in_any(line, drawing_boxes)], extraction[1])
-                sideways[index] = [line for line in sideways[index] if not _in_any(line, drawing_boxes)]
             framed_number = None if numbered_footers else bottom_page_number(extraction[0], float(page.cropbox.height))
             render_page(
                 document,
@@ -620,28 +810,34 @@ def convert_pdf(source: Path, progress: ProgressReporter | None = None) -> Bytes
                 extraction=extraction,
                 footer_line=footer_candidates[index][1] if numbered_footers else framed_number,
                 header_line=header_candidates[index] if repeated_header else None,
-                numbered_lines=numbered_lines,
-                list_num_id=list_num_id,
                 left_edge_pt=section.left_margin.pt,
                 right_margin_pt=section.right_margin.pt,
             )
             first_paragraph = next((Paragraph(element, document._body) for element in body[page_start:] if element.tag == qn("w:p")), None)
-            for line in reversed(sideways[index] + ([framed_number] if framed_number is not None else [])):
-                add_framed_line(document, line)
+            if framed_number is not None:
+                add_framed_line(document, framed_number)
                 if first_paragraph is not None:
                     # Anchor the frame on the page's first paragraph, so it stays on that page even if the text overflows.
                     first_paragraph._p.addnext(body[-2])
             anchor = first_paragraph or document.add_paragraph()
+            page_starts[index] = anchor
             _float_shapes(anchor, shapes)
-            for picture in drawings:
-                _float_picture(anchor, *picture, 0)  # Under the page's images, as drawn art is in the PDF.
-            _add_images(document, page, anchor, available_width, available_height)
+            for line in sideways[index]:
+                _float_note(document, anchor, line)
+            for order, picture in enumerate(drawings):
+                _float_picture(anchor, *picture, order)  # Under the page's images, as drawn art is in the PDF.
+            with _parsed_once(page) if page_images[index][0] else nullcontext():
+                _add_images(document, page, page_images[index], anchor, available_width, available_height, len(drawings), drawn_pdf[index] if drawn_pdf is not None else None)
+            _bring_forward(anchor, extraction[0])
             if progress:
                 progress.advance("Building Word pages")
 
         if drawn_pdf is not None:
             drawn_pdf.close()
+        _mark_right_to_left(document)
+        make_lists(document)
         _mark_headings(document)
+        write_marks(document, page_starts)
         output = BytesIO()
         if progress:
             progress.set_phase("Writing Word document")

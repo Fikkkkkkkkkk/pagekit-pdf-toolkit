@@ -27,7 +27,7 @@ Run the backend tests plus the type-check before calling work done. There is no 
 - **File privacy:** each request uses a private temp folder with an unpredictable name, deleted after processing or an error. Abandoned folders are removed after 15 minutes. Outputs are returned from memory and never stored on the server. Never log document contents, passwords, or filenames. Never trust client-supplied paths or filenames.
 - **Progress must be real:** report completed work units, never time-based estimates. Never show 100% before the output response is ready. Support cancellation via `ProgressCancelled`.
 - **Original identity:** do not copy iLovePDF (or any other product's) branding, layouts, assets, or copy.
-- **Be honest about limits** in the UI and FEATURES.md. For example, Crop is not redaction, Sign is visual only, and PDF to Word has no OCR.
+- **Be honest about limits** in the UI and FEATURES.md. For example, Crop is not redaction, Sign is visual only, and PDF to Word can misread scans.
 
 ## Coding approach
 

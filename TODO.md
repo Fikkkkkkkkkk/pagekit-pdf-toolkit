@@ -16,12 +16,8 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
 
 ### PDF to Word fidelity
-- [ ] Arabic paragraphs are right-to-left runs inside left-to-right paragraphs.
-- [ ] Text that pypdf joins across a jump into one piece ("c Speed of light" in one flush) is not split into columns; only text whose jump starts a new piece is.
-- [ ] Red annotation notes on appendix pages 44-45 and 60 sit a little lower than in the PDF, because they flow as text.
-- [ ] Party-list numbers in the court sample come out smaller than the names.
-- [ ] A few words still join at font or style changes ("SitiKhursiah", "MadyaDr.") and the word "point" in some appendix notes.
-- [ ] Fix paragraph indents on some guide sections (1.4, 1.5, 1.7) and odd continuation indents in bullet items.
+- [ ] Test real papers, forms, invoices, and phone or scanner scans. Extra layouts and scans so far were made for the test.
+- [ ] Scans: single Arabic letters and vowelled Arabic stay pictures, small notes crowded around a chart can be misread, and a short word read wrongly but confidently is not caught.
 
 ### Cleanup
 - [ ] Decide whether to share the near-identical per-tool `storage.py` cleanup code and the long 413 error chain in `backend/app/__init__.py`.
@@ -35,6 +31,12 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ## Done
 
+- [x] 2026-12-22: PDF to Word converts long PDFs in roughly 40% less time, with the same output (at the user's request). Scans are not faster: their time goes to Tesseract.
+- [x] 2026-12-22: PDF to Word pictures can be clicked, moved and resized in Word (at the user's request). Pictures with text over them stay behind it.
+- [x] 2026-12-22: PDF to Word reads scanned pages with Tesseract (added at the user's request), sets turned pages upright, and keeps form values, links, highlights and comments. Tables without rules become Word tables, table rules keep their colour, chart labels are editable, and the guide's cover matches. Words within 4 pt: guide 87.5% (iLovePDF 87.7%), court sample 99.2% (iLovePDF 99.3%).
+- [x] 2026-12-22: PDF to Word handles more kinds of PDF and closes the listed gaps: text columns (two, three, or a CV sidebar) as real Word columns, shaded and joined table cells, tables with three unbroken rules, lines to write on in forms, subscripts, right-to-left Arabic paragraphs, heading levels from the section numbers, faded and multiplied pictures, and note spacing and italics. Words within 4 pt of the original: guide 85% → 87.3% (iLovePDF 87.7%), court sample 97% → 98.8% (iLovePDF 99.3%). Nine more layouts checked side by side in Word.
+- [x] 2026-12-22: PDF to Word writes numbering and bullets as real Word lists that renumber when edited (guide 0 → 271 items, iLovePDF 288; court sample 2 → 21, the same as iLovePDF), with bullets in their PDF size and shape. Every number shown and every position score is unchanged.
+- [x] 2026-12-22: PDF to Word puts text closer to its PDF position: words within 4 pt of the original rose from 62% to 85% in the guide (iLovePDF 88%) and from 90% to 97% in the court sample (iLovePDF 99%). Side notes and sideways text are text boxes that no longer push the body, joined columns are split, first-line and hanging indents and small raised numbers are kept, and drawings stack in the PDF's order (the back cover's triangles and the cover photo were hidden). Pages still 68 and 8.
 - [x] 2026-12-22: PDF to Word closes the remaining gaps with iLovePDF: similar fonts for missing ones, recovered transliteration accents, private-code Arabic as word pictures, the shadda kept, Word heading styles, each margin as in the PDF, justified indented quotes, page 44-45 spine words in place, page 57 symbol columns, and frames and arrows as native Word shapes (guide still 68 pages).
 - [x] 2026-12-22: PDF to Word matches iLovePDF's layout fidelity: margins from the PDF text area, exact baseline spacing, PDF line breaks kept in justified paragraphs, half-point sizes, list numbers in the text's font, "...Responden" labels in place, and table rows that fit (guide page 21's table now ends above its page number).
 - [x] 2026-12-22: PDF to Word: contents rows keep their title column (guide p7), list-of-figures page numbers are right-aligned (p55), the abbreviation list keeps its two columns at the right size (p58), the court sample's "...Responden" lines use tabs, and table rows keep closer to their PDF height.

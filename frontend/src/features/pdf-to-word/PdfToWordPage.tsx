@@ -63,7 +63,7 @@ export function PdfToWordPage() {
 
   return <section className="word-page"><div className="container">
     <a className="word-back" href="#catalog">← All tools</a>
-    <div className="word-intro"><span className="eyebrow">CONVERT YOUR DOCUMENTS</span><h1>PDF to Word<span className="accent-dot">.</span></h1><p>Turn selectable PDF text into a Word document you can edit.</p></div>
+    <div className="word-intro"><span className="eyebrow">CONVERT YOUR DOCUMENTS</span><h1>PDF to Word<span className="accent-dot">.</span></h1><p>Turn a PDF or a scan into a Word document you can edit.</p></div>
     <div className="word-layout">
       <form className="word-panel" onSubmit={handleSubmit}>
         <div className="word-panel__heading"><span className="word-step">01</span><div><h2>Choose one PDF</h2><p>All pages will be included in the DOCX.</p></div></div>
@@ -75,7 +75,7 @@ export function PdfToWordPage() {
         {result && <div className="word-success" role="status"><span className="word-success__icon">✓</span><div><h2>Your Word file is ready</h2><p>{result.name} · {fileSize(result.size)}</p></div><a href={result.url} download={result.name}>Download DOCX</a></div>}
         <p className="word-privacy">Your PDF is processed locally by the PageKit backend and removed from temporary storage after conversion.</p>
       </form>
-      <aside className="word-side"><div className="word-side__card"><span className="word-side__icon"><Icon name="edit" /></span><h2>Made for editable notes</h2><p>PageKit extracts selectable text in page order and includes images it can read. Paragraphs, page breaks, and basic page size are carried into the Word file.</p><div className="word-side__limit"><strong>What to expect</strong><p>PDF and Word lay out content differently. Columns, tables, fonts, and exact image positions may change. Review the DOCX before submitting it.</p></div></div><div className="word-side__note"><Icon name="scan" /><p>Scanned or image-only pages need OCR. OCR is not available yet, so PageKit will explain the issue instead of sending a blank Word file.</p></div></aside>
+      <aside className="word-side"><div className="word-side__card"><span className="word-side__icon"><Icon name="edit" /></span><h2>Made for editable notes</h2><p>PageKit keeps text in page order, reads scanned pages, and includes images it can read. Paragraphs, page breaks, and basic page size are carried into the Word file.</p><div className="word-side__limit"><strong>What to expect</strong><p>PDF and Word lay out content differently. Columns, tables, fonts, and exact image positions may change. Review the DOCX before submitting it.</p></div></div><div className="word-side__note"><Icon name="scan" /><p>Scanned pages are read in English, Malay, and Arabic. Check names, numbers, and Arabic text carefully: lines that cannot be read clearly stay as pictures.</p></div></aside>
     </div>
   </div></section>
 }

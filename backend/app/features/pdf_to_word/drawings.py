@@ -36,6 +36,16 @@ def _rgba(obj, getter) -> tuple[str, float] | None:
     return "%02X%02X%02X" % tuple(value.value for value in rgba[:3]), rgba[3].value / 255
 
 
+def _opacity(obj) -> float:
+    """Opacity of the forms an object sits in (a watermark is often one faint group)."""
+    alpha, form = 1.0, obj.container
+    while form is not None:
+        colour = _rgba(form, pdfium_c.FPDFPageObj_GetFillColor)
+        alpha *= colour[1] if colour else 1.0
+        form = form.container
+    return alpha
+
+
 def _shape(obj, matrix, crop_left: float, crop_top: float) -> Shape | None:
     """One path as a shape: its segments in page points, with its fill and line."""
     fill_mode, stroke = ctypes.c_int(), ctypes.c_int()
@@ -73,6 +83,9 @@ def _shape(obj, matrix, crop_left: float, crop_top: float) -> Shape | None:
         line = (*line, max(stroke_width.value * scale, 0.25))  # A zero width is the thinnest line the device can draw.
     if fill is None and line is None:
         return None
+    alpha = _opacity(obj)
+    fill = fill and (fill[0], fill[1] * alpha)
+    line = line and (line[0], line[1] * alpha, line[2])
     return left, top, width, height, relative, fill, line
 
 
@@ -105,17 +118,17 @@ def _png(image: Image.Image, box: tuple[int, int, int, int]) -> Picture:
     return stream, box[0] / SCALE, box[1] / SCALE, (box[2] - box[0]) / SCALE, (box[3] - box[1]) / SCALE
 
 
-def page_drawings(page, crop_left: float, crop_top: float, skip: list[Box]) -> tuple[list[Picture], list[Box], list[Shape], list[Picture]]:
-    """A PDFium page's vector art: pictures to place, the boxes of dense drawings (charts, covers) whose text is in their
-    picture, native shapes for the rest of the art (frames, arrows, bands), and pictures of all the art for checking
+def page_drawings(page, crop_left: float, crop_top: float, skip: list[Box], underlined: list[tuple[float, float, float]] = ()) -> tuple[list[Picture], list[Box], list[Shape], list[Picture]]:
+    """A PDFium page's vector art: pictures to place, the boxes of dense drawings (charts, covers), whose text goes
+    over their picture in text boxes, native shapes for the rest of the art (frames, arrows, bands), and pictures of all the art for checking
     what lies behind light text.
 
-    Thin grey rules and anything inside a skip box are left out: Word rebuilds tables and underlines itself,
+    Rules under underlined text (start, baseline, end) and anything inside a skip box are left out: Word rebuilds those itself,
     and a filled annotation box covers what lies under it (annotations are not drawn here).
     Text and images are left out of the background art; the converter adds them itself.
     """
     width, height = page.get_size()
-    hidden, art, shapes = [], [], []  # art: (object, box, is white); shapes: every path's box
+    hidden, art, shapes = [], [], []  # art: (object, box, is white or a thin rule); shapes: every path's box
     matrices, forms = {}, {}  # Each path's matrix to page space, through the forms it sits in.
     for obj in page.get_objects(max_depth=8):
         level = getattr(obj, "level", 0)
@@ -140,10 +153,11 @@ def page_drawings(page, crop_left: float, crop_top: float, skip: list[Box]) -> t
         skipped = any(  # Mostly inside: a cover box may stop just short of a line's stroke or the page edge.
             max(0, min(box[2], s[2]) - max(box[0], s[0])) * max(0, min(box[3], s[3]) - max(box[1], s[1])) >= area * 0.8 for s in skip
         )
-        if rule or skipped:
+        underline = min(right - left, top - bottom) < 2 and sum(max(0, min(box[2], end) - max(box[0], start)) for start, y, end in underlined if -0.5 <= box[3] - y <= 6) >= (box[2] - box[0]) * 0.4
+        if underline or skipped:
             hidden.append(obj)
         else:
-            art.append((obj, box, bool(colours) and all(min(c) >= 235 for c in colours)))
+            art.append((obj, box, bool(rule) or bool(colours) and all(min(c) >= 235 for c in colours)))
     if not art:
         return [], [], [], []
 
@@ -212,9 +226,9 @@ def page_drawings(page, crop_left: float, crop_top: float, skip: list[Box]) -> t
     if visible and native is None:
         pictures.append(samples[0])
     if boxes:
-        # Dense drawings keep their own text (axis labels, cover titles) and lines; only images stay out.
+        # Dense drawings keep their lines; text and images stay out.
         for obj in hidden:
-            if obj.type != pdfium_c.FPDF_PAGEOBJ_IMAGE:
+            if obj.type not in (pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_TEXT):
                 pdfium_c.FPDFPageObj_SetIsActive(obj.raw, True)
         for obj, _, _ in art:
             pdfium_c.FPDFPageObj_SetIsActive(obj.raw, True)
@@ -222,3 +236,33 @@ def page_drawings(page, crop_left: float, crop_top: float, skip: list[Box]) -> t
         for left, top, right, bottom in boxes:
             pictures.append(_png(drawing, (round(left * SCALE), round(top * SCALE), round(right * SCALE), round(bottom * SCALE))))
     return pictures, boxes, native or [], samples + pictures[len(pictures) - len(boxes):]
+
+
+def blended_picture(page, left: float, top: float, width: float, height: float) -> Picture:
+    """This place on the page as PDFium shows it without text: Word cannot blend a picture into the colours around it."""
+    page_width, page_height = page.get_size()
+    for obj in page.get_objects(max_depth=8):
+        pdfium_c.FPDFPageObj_SetIsActive(obj.raw, obj.type != pdfium_c.FPDF_PAGEOBJ_TEXT)
+    drawn = _render(page)
+    box = (max(0, left), max(0, top), min(page_width, left + width), min(page_height, top + height))
+    return _png(Image.alpha_composite(Image.new("RGBA", drawn.size, "white"), drawn).convert("RGB"), tuple(round(value * SCALE) for value in box))
+
+
+def masked_picture(page, left: float, top: float, width: float, height: float) -> Picture | None:
+    """The image drawn at this place as PDFium shows it, faded by its soft mask; None if it has no drawing group of its own."""
+    page_width, page_height = page.get_size()
+    active, match = False, False
+    for obj in page.get_objects(max_depth=8):
+        if not getattr(obj, "level", 0):
+            x0, y0, x1, y1 = obj.get_bounds()
+            x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, page_width), min(y1, page_height)
+            active = not match and obj.type == pdfium_c.FPDF_PAGEOBJ_FORM and all(
+                abs(ours - theirs) <= 2 for ours, theirs in ((x0, left), (page_height - y1, top), (x1, min(left + width, page_width)), (page_height - y0, min(top + height, page_height)))
+            )
+            match = match or active
+        pdfium_c.FPDFPageObj_SetIsActive(obj.raw, active)
+    if not match:
+        return None
+    return _png(_render(page), (
+        max(0, round(left * SCALE)), max(0, round(top * SCALE)), round(min(page_width, left + width) * SCALE), round(min(page_height, top + height) * SCALE),
+    ))
