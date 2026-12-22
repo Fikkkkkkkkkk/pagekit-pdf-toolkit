@@ -187,18 +187,25 @@ def _legible(line) -> bool:
     return sum(sure * len(text) for text, _, sure, _ in line) / sum(len(text) for text, _, _, _ in line) >= (75 if any(ARABIC.search(word[0]) for word in line) else 45)
 
 
-def read_scan(image: Image.Image) -> tuple[Image.Image, list, list, list]:
-    """The page turned upright and level, its lines of words, its rules, and the boxes of text that could not be read."""
-    image = _straight(image)
-    lines, rules = _read(image)
+def _turned(image: Image.Image, lines: list) -> int:
+    """How far to turn a page that lies on its side or upside down, in degrees."""
     sure = [word[2] for line in lines for word in line]
     # Tesseract can read a sideways page as it lies: its words are then taller than wide.
     long = [box[3] - box[1] > box[2] - box[0] for line in lines for text, box, _, _ in line if len(text) >= 4]
     if len(sure) < 5 or median(sure) < UNSURE or sum(long) * 2 > len(long):
         turn = re.search(r"Rotate: (\d+)", _tesseract(image.convert("L"), "--psm", "0"))
-        if turn and int(turn[1]):
-            image = _straight(image.rotate(-int(turn[1]), expand=True))
-            lines, rules = _read(image)
+        return int(turn[1]) if turn else 0
+    return 0
+
+
+def read_scan(image: Image.Image) -> tuple[Image.Image, list, list, list]:
+    """The page turned upright and level, its lines of words, its rules, and the boxes of text that could not be read."""
+    image = _straight(image)
+    lines, rules = _read(image)
+    turn = _turned(image, lines)
+    if turn:
+        image = _straight(image.rotate(-turn, expand=True))
+        lines, rules = _read(image)
     read = [line for line in lines if _legible(line) or _cell((line[0][1][0], line[0][1][1], line[-1][1][2], line[0][1][3]), rules)]
     lines_read = _reread(image, read, rules)
     kept = [word[1] for line in lines_read for word in line]
@@ -300,24 +307,8 @@ def _unicode_font(family: str, characters: set[str]) -> DictionaryObject:
     })
 
 
-def write_scanned_page(writer, page, scan: tuple[Image.Image, list, list, list], width: float) -> None:
-    """Replace a page's content with what was read: text at its place and size, rules, and pictures of the rest."""
-    image, lines, rules, unread = scan
-    unit = image.width / width  # Pixels per point.
-    height = image.height / unit
-    boxes, clean = _left_over(image, lines, rules, unit)
-    # Words read inside a photo or chart are often wrong: unless they are certain, they stay part of the picture.
-    drawings = [box for box in boxes if (box[2] - box[0]) * (box[3] - box[1]) >= image.width * image.height * 0.02]
-    sure = [line for line in lines if not any(box[0] <= line[0][1][0] and box[1] <= line[0][1][1] and line[-1][1][2] <= box[2] and line[0][1][3] <= box[3] for box in drawings) or min(word[2] for word in line) >= 85]
-    if len(sure) < len(lines):
-        lines = sure
-        boxes, clean = _left_over(image, lines, rules, unit)
-    boxes = [box for box in boxes if max(box[2] - box[0], box[3] - box[1]) >= 2 * unit]
-    # Text that could not be read is shown as it is, however small, unless a larger picture already holds it.
-    pad = round(unit * 1.5)
-    unread = [(max(box[0] - pad, 0), max(box[1] - pad, 0), min(box[2] + pad, image.width), min(box[3] + pad, image.height)) for box in unread]
-    unread = [box for box in unread if not any(other[0] <= box[0] + pad and other[1] <= box[1] + pad and box[2] - pad <= other[2] and box[3] - pad <= other[3] and max(other[2] - other[0], other[3] - other[1]) > 12 * unit for other in boxes)]
-    boxes = [box for box in boxes if not any(other[0] < box[2] and box[0] < other[2] and other[1] < box[3] and box[1] < other[3] and (box[2] - box[0]) * (box[3] - box[1]) <= (other[2] - other[0]) * (other[3] - other[1]) * 2 for other in unread)]
+def _styles(image: Image.Image, lines: list, unit: float) -> tuple[str, list, list[bool], list[float]]:
+    """The page's typeface, and for each line its words' colours, whether it is bold, and its size in points."""
     grey = image.convert("L")
 
     # The typeface whose letter widths fit the words best also gives each line's size.
@@ -357,6 +348,50 @@ def write_scanned_page(writer, page, scan: tuple[Image.Image, list, list, list],
             break
     # One or two letters say little about their size.
     sizes = [body if abs(size - body) <= body * (0.12 if any(len(word[0]) > 2 for word in line) else 0.4) else max(4, round(size * 2) / 2) for size, line in zip(sizes, lines)]
+    return family, looks, heavies, sizes
+
+
+def read_in_place(image: Image.Image, unit: float) -> dict:
+    """The words of a scan where they are, for a tool that keeps the scan itself. All places are in pixels."""
+    lines, rules = _read(image)
+    if _turned(image, lines):
+        raise WordConversionError("This scan lies on its side or upside down. Turn it with Rotate PDF first, then change its words here.")
+    lines = _reread(image, [line for line in lines if _legible(line)], rules)
+    words = [word for line in lines for word in line]
+    if not words or median(word[2] for word in words) < UNSURE:
+        return {"width": image.width, "lines": [], "rules": []}
+    family, looks, heavies, sizes = _styles(image, lines, unit)
+    colour = lambda values: "#" + "".join(f"{value:02x}" for value in values)
+    return {
+        "width": image.width, "rules": rules,
+        "lines": [{
+            "size": size * unit, "bold": heavy, "font": FAMILIES[family].lower(), "base": median(word[3] for word in line),
+            "words": [{"text": text, "left": box[0], "right": box[2], "paper": colour(paper), "color": colour(_text_colour(paper, ink))} for (text, box, _, _), ((paper, ink), _) in zip(line, row)],
+        } for line, row, heavy, size in zip(lines, looks, heavies, sizes)],
+    }
+
+
+def write_scanned_page(writer, page, scan: tuple[Image.Image, list, list, list], width: float) -> None:
+    """Replace a page's content with what was read: text at its place and size, rules, and pictures of the rest."""
+    image, lines, rules, unread = scan
+    unit = image.width / width  # Pixels per point.
+    height = image.height / unit
+    boxes, clean = _left_over(image, lines, rules, unit)
+    # Words read inside a photo or chart are often wrong: unless they are certain, they stay part of the picture.
+    drawings = [box for box in boxes if (box[2] - box[0]) * (box[3] - box[1]) >= image.width * image.height * 0.02]
+    sure = [line for line in lines if not any(box[0] <= line[0][1][0] and box[1] <= line[0][1][1] and line[-1][1][2] <= box[2] and line[0][1][3] <= box[3] for box in drawings) or min(word[2] for word in line) >= 85]
+    if len(sure) < len(lines):
+        lines = sure
+        boxes, clean = _left_over(image, lines, rules, unit)
+    boxes = [box for box in boxes if max(box[2] - box[0], box[3] - box[1]) >= 2 * unit]
+    # Text that could not be read is shown as it is, however small, unless a larger picture already holds it.
+    pad = round(unit * 1.5)
+    unread = [(max(box[0] - pad, 0), max(box[1] - pad, 0), min(box[2] + pad, image.width), min(box[3] + pad, image.height)) for box in unread]
+    unread = [box for box in unread if not any(other[0] <= box[0] + pad and other[1] <= box[1] + pad and box[2] - pad <= other[2] and box[3] - pad <= other[3] and max(other[2] - other[0], other[3] - other[1]) > 12 * unit for other in boxes)]
+    boxes = [box for box in boxes if not any(other[0] < box[2] and box[0] < other[2] and other[1] < box[3] and box[1] < other[3] and (box[2] - box[0]) * (box[3] - box[1]) <= (other[2] - other[0]) * (other[3] - other[1]) * 2 for other in unread)]
+    grey = image.convert("L")
+
+    family, looks, heavies, sizes = _styles(image, lines, unit)
 
     content, unicode_characters = [], set()
 

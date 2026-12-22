@@ -9,7 +9,7 @@ Update the matching section whenever a tool's behavior changes, and add a sectio
 - **Privacy:** everything is processed locally by PageKit's own Flask backend or in the browser. Uploads go to private per-request folders that are removed after processing or failure; abandoned folders are cleared at startup or on later requests once 15 minutes old. Results are returned directly and not stored on the server.
 - **Originals are never changed.** Every tool produces a new file.
 
-All fourteen available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
+All fifteen available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
 
 ## Organize
 
@@ -120,6 +120,37 @@ PDF.js, already included in the frontend, renders the pages locally in your brow
 Each selected image becomes one PDF page in the displayed order. A4 and Letter keep images upright inside white margins. Fit to image follows each image's shape at 96 pixels per inch, caps the longest page side at 2000 points, and rotates an image if needed to match the chosen orientation. Camera EXIF orientation is applied first; transparent PNG areas become white. Images are embedded as JPEG at quality 90, so review the downloaded PDF for any quality change. Processing uses the existing Pillow and `pypdf` dependencies locally; originals are unchanged. Invalid, unreadable, oversized, or unusually large images are rejected. Uploads are removed after processing or failure, and abandoned request folders are cleared at startup or on later requests once 15 minutes old.
 
 ## Edit
+
+### Edit PDF
+
+1. Start both servers and open **Edit PDF** from the catalog.
+2. Choose one unlocked PDF, up to 25 MB. Scroll to a page, then pick a tool: **Change text or pictures**, **Add text**, **Rectangle**, **Ellipse**, **Line**, **Arrow**, **Pen**, **Highlighter**, **Comment**, **Fill in form** (only when the PDF has form fields), or **Image** (PNG or JPG, up to 10 MB each, 20 different images). Click or drag on the page to add the item.
+   With **Change text or pictures**, every paragraph of the PDF gets a frame: click one, type, and press Escape. The lines are broken again to fit, and what is below moves down or up to make room. To change the style of only some words, select them while typing and then use the controls. Clear a paragraph to delete it; the page stays as it is unless you choose **Close the gap they left**. Leaving a paragraph as it was brings the original back; so does **Undo** or, for deleted words, **Put the words back**.
+   - **Pictures** already in the PDF get a dashed frame: click one to move, resize, turn, copy, or delete it.
+   - **Scans:** choose **Read its words** on a scanned page. After some seconds its paragraphs can be changed like any others. This needs Tesseract (see README.md).
+   - **A full page:** when a longer paragraph pushes words past the bottom, choose to move what does not fit to the top of the next page, if that has room, or to a new page. **Undo** brings the page back.
+   - **Comment** puts a small sign on the page that opens your words in a PDF reader. **Fill in form** lets you type, tick, and choose in the form's own fields, and the result is still a form.
+3. With **Select**, drag an item to move it, drag its corners to resize it, and drag the round handle above it to turn it. The controls change its font, size, bold, italic, underline, alignment, color, background, line, fill, opacity, and angle, and bring it to the front or send it to the back. Double-click a text to change its words. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover the last 100 changes. Leaving the page with edits that were not downloaded asks first.
+4. Choose **Create edited PDF**, check the finished pages, then choose **Download edited PDF** or **Keep editing**.
+
+All pages are in one scrolling view. To jump, use the small page pictures (a dot marks edited pages), the arrows, a typed page number, or one of the edited pages. Zoom from 50% to 400% (100% shows the whole page) with the buttons, the slider, **Whole page**, **Full width**, or Ctrl + mouse wheel. When zoomed in, drag an empty part of the page with **Select** to move around.
+
+With the keyboard: choose a tool, move to the page, and press Enter to add the item in the middle. With **Change text or pictures**, Tab goes from paragraph to paragraph and Enter opens one. Arrow keys move it (Shift moves it further), Delete removes it, and its corner and turn handles can be reached with Tab.
+
+Edit PDF uses the existing `pypdf` and Pillow libraries. Added text stays real, selectable text, and nothing else changes except its place below a paragraph that got longer or shorter. Changed or deleted words are taken off the page, not just covered. Limits:
+
+- Moving words to the next page is a choice, not automatic, and goes one page at a time. It is refused where columns or table cells stand side by side, and for scans. Page numbers and tables of contents are not updated, a new page has no header or footer, and a frame or watermark that crosses the cut can be split. The edits on that page then become part of the PDF.
+- PageKit works out the paragraphs from where the lines are, so an unusual layout may be grouped differently than expected. In a page with columns, only the changed column moves, down to the first thing wider than it. Links and form fields move along; bookmarks to a place on the page do not. Underlines, strike-throughs, marker colors, and links go with the changed words. A line or box that reaches past the words is taken for part of the page and stays. An edited paragraph can take a line less than before when its words fit more closely. A bullet or number in front of a paragraph is changed together with it. When a page is full, a table's white background can cover the page number.
+- A moved picture lies on top of the words. Three or more copies of the same picture in a row cannot be picked, nor can a drawing made of lines.
+- Changed words keep the PDF's own font when it holds every letter typed. PDFs often hold only the letters they use, so a new letter can switch the words around it to the closest of Helvetica (like Arial), Times, and Courier. Making words bold or italic does the same. Arabic always uses the closest font.
+- In a scan, the old words are covered with the color of the paper, not removed, and the new words use the closest of the three fonts. Words can be misread, and words that could not be read cannot be changed. A page that lies on its side must first be turned with Rotate PDF.
+- Form filling does no calculations or checks, and does not offer password or signature fields. Comments that are already in a PDF stay, but cannot be changed.
+- A few PDFs store words in a way PageKit cannot follow; it then says so and creates nothing. Arabic with vowel marks is read in the right order, but fonts that store it under private codes still need it typed again.
+- **It is not redaction.** A shape over some words hides them, but they stay in the file and can still be copied. Changed or deleted words can remain in other parts of the file, such as bookmarks.
+- Arabic (including Jawi letters), Hebrew, Greek, and Cyrillic use the Arial, Times New Roman, and Courier New files of the computer that runs PageKit, and put the letters used in the PDF. Without those fonts only Western letters work. Arabic has no italic. Arabic with vowel marks copies correctly in Chrome's PDF viewer; Firefox can put a word's last mark after a space. Chinese and Japanese (Microsoft YaHei), Korean (Malgun Gothic), and signs such as ✓ (Segoe UI Symbol) use the computer's own font files too. Emoji are added as small pictures, so they cannot be searched or copied. Hindi, Thai, and other scripts do not work.
+- Photos are saved again as high-quality JPEG without their hidden details, such as location. The original PDF stays unchanged, but saving a digitally signed PDF as a new copy may invalidate its digital signature.
+
+Uploads are removed after processing or failure, and abandoned request folders are cleared at startup or on later requests once 15 minutes old.
 
 ### Watermark PDF
 

@@ -8,44 +8,12 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
 
+from ...shared.pdf_overlay import FONT_NAMES, pdf_literal, resource_dictionary, unique_name
 from ...shared.progress import ProgressReporter
 from .validation import WatermarkOptions, WatermarkValidationError
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError)
-FONT_NAMES = {
-    "helvetica": ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"),
-    "times": ("Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"),
-    "courier": ("Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"),
-}
 WIDTH_FACTORS = {"helvetica": 0.52, "times": 0.49, "courier": 0.60}
-
-
-def _pdf_literal(text: str) -> bytes:
-    """Use octal escapes so PDF syntax and WinAnsi bytes remain unambiguous."""
-    return b"(" + b"".join(f"\\{value:03o}".encode("ascii") for value in text.encode("cp1252")) + b")"
-
-
-def _resource_dictionary(page, name: str) -> DictionaryObject:
-    resources = page.get("/Resources")
-    if resources is None:
-        resources = DictionaryObject()
-        page[NameObject("/Resources")] = resources
-    else:
-        resources = resources.get_object()
-    child = resources.get(name)
-    if child is None:
-        child = DictionaryObject()
-        resources[NameObject(name)] = child
-    return child.get_object()
-
-
-def _unique_name(resources: DictionaryObject, base: str) -> NameObject:
-    name = NameObject(base)
-    suffix = 1
-    while name in resources:
-        name = NameObject(f"{base}{suffix}")
-        suffix += 1
-    return name
 
 
 def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
@@ -76,8 +44,8 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
     }[page_rotation]
     radians = math.radians(options.rotation)
     cosine, sine = math.cos(radians), math.sin(radians)
-    font_resources = _resource_dictionary(page, "/Font")
-    font_name = _unique_name(font_resources, "/PKWatermark")
+    font_resources = resource_dictionary(page, "/Font")
+    font_name = unique_name(font_resources, "/PKWatermark")
     variant = int(options.bold) + 2 * int(options.italic)
     font_resources[font_name] = DictionaryObject({
         NameObject("/Type"): NameObject("/Font"),
@@ -85,8 +53,8 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
         NameObject("/BaseFont"): NameObject("/" + FONT_NAMES[options.font_family][variant]),
         NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
     })
-    states = _resource_dictionary(page, "/ExtGState")
-    state_name = _unique_name(states, "/PKWatermarkAlpha")
+    states = resource_dictionary(page, "/ExtGState")
+    state_name = unique_name(states, "/PKWatermarkAlpha")
     alpha = FloatObject(options.opacity / 100)
     states[state_name] = DictionaryObject({NameObject("/Type"): NameObject("/ExtGState"), NameObject("/ca"): alpha, NameObject("/CA"): alpha})
     red, green, blue = options.color
@@ -99,7 +67,7 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
         parts.append((f"q\n{cosine:.6f} {sine:.6f} {-sine:.6f} {cosine:.6f} {x:.3f} {y:.3f} cm\n"
                       f"BT\n{font_name} {font_size:.3f} Tf\n"
                       f"{offset_x:.3f} {baseline:.3f} Td\n").encode("ascii"))
-        parts.append(_pdf_literal(options.text) + b" Tj\nET\n")
+        parts.append(pdf_literal(options.text) + b" Tj\nET\n")
         if options.underline:
             underline_y = baseline - font_size * 0.1
             parts.append((f"{red:.4f} {green:.4f} {blue:.4f} RG\n"

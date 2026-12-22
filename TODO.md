@@ -12,6 +12,8 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 ## Backlog
 
 ### Features
+- [ ] Edit PDF: try drawing and dragging with a finger on a real phone or tablet. Tested so far with a mouse, the keyboard, and a phone-sized window.
+- [ ] Edit PDF, later: Hindi, Thai, and other scripts, changing comments already in a PDF, and moving words to the next page in columns and tables.
 - [ ] Re-enable Scan to PDF: map `#scan-to-pdf` in `frontend/src/app/App.tsx`, set `available: true` in the catalog, add it back to the catalog intro text, update the FEATURES.md and DESIGN.md availability notes, and test it on a real phone camera first.
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
 
@@ -31,6 +33,12 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ## Done
 
+- [x] 2026-12-23: Edit PDF: pictures of the PDF, words in scans, moving words to the next page, form filling, comments, and Chinese, Japanese, Korean, signs, and emoji (at the user's request).
+- [x] 2026-12-23: Edit PDF: page numbers stay visible, the next column stays whole, PDFs with a permission password are refused at the start, and bullets and list numbers belong to their paragraph (at the user's request).
+- [x] 2026-12-23: Edit PDF: fixed the problems found by testing 21 PDFs. Underlines, markers, and links follow their words, paragraphs are grouped better, spacing is kept, Arabic can be edited twice, selected words can be styled, gaps can be closed, and leaving asks first (at the user's request).
+- [x] 2026-12-22: Edit PDF changes whole paragraphs and moves what is below, keeps the PDF's own font where it can, and reads and writes Arabic with vowel marks in the right order (at the user's request).
+- [x] 2026-12-22: Edit PDF changes and deletes words already in the PDF, adds Arabic, Hebrew, Greek, and Cyrillic text, and has one scrolling view of all pages, small page pictures, front and back order, and underline, alignment, and background color for text (at the user's request, after comparing with iLovePDF).
+- [x] 2026-12-22: Edit PDF version one (moved into the active release at the user's request): text, images, rectangle, ellipse, line, arrow, pen, and highlighter on any page, with move, resize, turn, undo and redo, by mouse or keyboard. A bar above the page changes page and zoom (50% to 400%).
 - [x] 2026-12-22: PDF to Word converts long PDFs in roughly 40% less time, with the same output (at the user's request). Scans are not faster: their time goes to Tesseract.
 - [x] 2026-12-22: PDF to Word pictures can be clicked, moved and resized in Word (at the user's request). Pictures with text over them stay behind it.
 - [x] 2026-12-22: PDF to Word reads scanned pages with Tesseract (added at the user's request), sets turned pages upright, and keeps form values, links, highlights and comments. Tables without rules become Word tables, table rules keep their colour, chart labels are editable, and the guide's cover matches. Words within 4 pt: guide 87.5% (iLovePDF 87.7%), court sample 99.2% (iLovePDF 99.3%).

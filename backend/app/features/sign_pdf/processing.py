@@ -1,34 +1,19 @@
 """Place a transparent visual signature on selected PDF pages."""
 
 import math
-import zlib
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
 
+from ...shared.pdf_overlay import image_stream
 from ...shared.progress import ProgressReporter
 from .validation import Placement, SignValidationError, validate_rotated_bounds
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError)
-
-
-def _image_stream(writer: PdfWriter, data: bytes, width: int, height: int, grayscale: bool):
-    stream = DecodedStreamObject()
-    stream.set_data(zlib.compress(data))
-    stream.update({
-        NameObject('/Type'): NameObject('/XObject'),
-        NameObject('/Subtype'): NameObject('/Image'),
-        NameObject('/Width'): NumberObject(width),
-        NameObject('/Height'): NumberObject(height),
-        NameObject('/ColorSpace'): NameObject('/DeviceGray' if grayscale else '/DeviceRGB'),
-        NameObject('/BitsPerComponent'): NumberObject(8),
-        NameObject('/Filter'): NameObject('/FlateDecode'),
-    })
-    return writer._add_object(stream)
 
 
 def _signature_object(writer: PdfWriter, path: Path):
@@ -43,9 +28,9 @@ def _signature_object(writer: PdfWriter, path: Path):
     if image.getchannel('A').getextrema()[1] == 0:
         raise SignValidationError('The signature image is fully transparent. Draw or choose a visible signature.')
     width, height = image.size
-    rgb = _image_stream(writer, image.convert('RGB').tobytes(), width, height, False)
+    rgb = image_stream(writer, image.convert('RGB').tobytes(), width, height, False)
     if image.getchannel('A').getextrema()[0] < 255:
-        rgb.get_object()[NameObject('/SMask')] = _image_stream(writer, image.getchannel('A').tobytes(), width, height, True)
+        rgb.get_object()[NameObject('/SMask')] = image_stream(writer, image.getchannel('A').tobytes(), width, height, True)
     return rgb
 
 

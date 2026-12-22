@@ -39,7 +39,7 @@ export const tools: Tool[] = [
   { name: 'Excel to PDF', description: 'Export a spreadsheet as a PDF.', category: 'convert', icon: 'sheet' },
   { name: 'JPG to PDF', description: 'Combine JPG and PNG images into one PDF.', category: 'convert', release: true, available: true, icon: 'image' },
   { name: 'HTML/webpage to PDF', description: 'Save a web page as a PDF.', category: 'convert', icon: 'web' },
-  { name: 'Edit PDF', description: 'Add text, images, shapes, and annotations.', category: 'edit', icon: 'edit' },
+  { name: 'Edit PDF', description: 'Change words and pictures, fill in forms, and add text, shapes, and comments.', category: 'edit', release: true, available: true, icon: 'edit' },
   { name: 'Watermark PDF', description: 'Add customizable text to every page.', category: 'edit', release: true, available: true, icon: 'watermark' },
   { name: 'PDF forms', description: 'Create, fill, and edit PDF forms.', category: 'edit', icon: 'form' },
   { name: 'Protect PDF', description: 'Require a password to open a PDF copy.', category: 'security', release: true, available: true, icon: 'lock' },

@@ -1,0 +1,41 @@
+/* The page frame, panels, and buttons come from sign-pdf.css. */
+.edit-tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.edit-tools>span{flex:1}
+.edit-tools button,.edit-tools label,.edit-buttons button{position:relative;padding:10px 14px;border:1px solid #dfe2ec;border-radius:9px;background:#fff;color:#514ac5;font-size:13px;font-weight:800;cursor:pointer;overflow:hidden}
+.edit-tools button.active{background:#eceaff;border-color:#756de8}.edit-tools button:disabled,.edit-tools label.disabled,.edit-buttons button:disabled{opacity:.5;cursor:not-allowed}
+.edit-tools label input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.edit-tools label:focus-within{outline:3px solid #756de8;outline-offset:2px}
+.edit-buttons{display:flex;gap:8px}.sign-controls .edit-buttons button{flex:1;background:#fff;color:#514ac5}.sign-controls .edit-buttons .sign-remove{color:#a5374a}
+.sign-controls input[type=number]{display:block;width:100%;min-height:44px;margin-top:8px;padding:10px;border:1px solid #cbd0e2;border-radius:9px;background:white;color:#24304d;font-size:15px}
+.edit-checks{display:flex;flex-wrap:wrap;gap:10px 18px}.edit-checks input{width:18px;height:18px;margin:0 5px 0 0;vertical-align:-4px;accent-color:#7169e8}
+.sign-controls .edit-color{display:flex;align-items:center;justify-content:space-between}.edit-color input{width:64px;height:36px;padding:3px;border:1px solid #cbd0e2;border-radius:9px;background:#fff;cursor:pointer}
+.sign-controls{grid-template-columns:minmax(0,1fr)}.sign-controls>p>strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sign-controls>p{line-height:1.5}
+/* The browser must not scroll the page to follow controls that come and go. */
+.sign-editor:has(.edit-stage) .sign-controls{overflow-anchor:none}
+.edit-view{align-items:center;gap:10px 18px;margin-bottom:12px;color:#414b67;font-size:13px}.edit-view>div{display:flex;flex-wrap:wrap;align-items:center;gap:7px}.edit-view .edit-pages{flex-basis:100%;min-height:38px}
+.edit-view button{min-width:38px;padding:9px 11px}.edit-view input[type=number]{width:62px;min-height:38px;padding:6px;border:1px solid #cbd0e2;border-radius:9px;background:#fff;color:#24304d;font-size:15px;text-align:center}.edit-view input[type=range]{width:110px;accent-color:#7169e8}.edit-view output{min-width:40px}
+.edit-stage{overflow:auto;scrollbar-gutter:stable;max-height:88vh;padding:26px 12px;border-radius:10px;background:#eef0f8;text-align:center}
+.edit-canvas{position:relative;background:#fff;margin:0 auto;container-type:inline-size;box-shadow:0 5px 19px #27335124}
+.edit-canvas+.edit-canvas{margin-top:22px}.edit-note{position:absolute;inset:auto 10% 50%;margin:0;padding:10px;border-radius:9px;background:#eef0f8;color:#414b67;font-size:13px;pointer-events:none}
+.edit-scan{bottom:12px;pointer-events:auto}.edit-scan button{margin-left:8px;padding:7px 11px;border:0;border-radius:7px;background:#625ad8;color:#fff;font:inherit;font-weight:800;cursor:pointer}
+.edit-full{bottom:4px;padding:5px;font-size:11px;background:#ffe3b8;color:#5a3a00;font-weight:800}
+.edit-strip{display:flex;gap:10px;margin-bottom:12px;padding:4px 4px 10px;overflow-x:auto}.edit-strip button{flex:none;width:64px;padding:0;border:0;background:none;cursor:pointer}
+.edit-thumb{display:block;overflow:hidden;border-radius:4px;background:#fff;box-shadow:0 2px 8px #27335130}.edit-thumb img{display:block;width:100%;height:100%}
+.edit-strip button>span:last-child{display:block;margin-top:6px;padding:3px;border-radius:7px;color:#414b67;font-size:12px;font-weight:800;white-space:nowrap}.edit-strip .active>span:last-child{background:#625ad8;color:#fff}
+.edit-line{fill:#6d66da14;stroke:#6d66da88;stroke-width:1;vector-effect:non-scaling-stroke;cursor:text;outline:none}.edit-line.edit-picture{fill:transparent;stroke-dasharray:6 4;cursor:pointer}.edit-line:is(:hover,:focus-visible){fill:#6d66da33;stroke:#6d66da;stroke-width:2}
+.edit-canvas>svg{display:block;width:100%;height:100%;overflow:visible;user-select:none}.edit-canvas svg.drawing{touch-action:none;cursor:crosshair}
+.edit-item{cursor:move;touch-action:none;outline:none}.drawing .edit-item{cursor:crosshair}.edit-item:focus-visible{outline:2px dashed #6d66da}
+.edit-selection{fill:none;stroke:#6d66da}.edit-selection>rect{stroke-dasharray:5 4;stroke-width:1.5;vector-effect:non-scaling-stroke;pointer-events:none}
+.edit-selection g{cursor:pointer;touch-action:none;outline:none}.edit-selection g circle:last-child{fill:#fff;stroke-width:2;vector-effect:non-scaling-stroke}.edit-selection g circle.turn:last-child{fill:#6d66da}.edit-selection g:focus-visible circle:last-child{fill:#ffcf5c}
+.edit-typing{position:absolute;margin:0;padding:0;border:0;outline:2px solid #6d66da;outline-offset:3px;background:transparent;text-align-last:auto;font-kerning:none;text-align:left}.edit-typing span{position:relative;line-height:0}
+.edit-done{display:flex;flex-wrap:wrap;gap:10px}.sign-action .edit-done button{background:#454c6b}
+.edit-field{position:absolute;margin:0;box-sizing:border-box;border:0;outline:1px solid #6d66da;background:#eeedff;resize:none;overflow:hidden;font-kerning:none}.edit-field:focus-visible{outline:2px solid #4a42c9}.edit-field:is([type=checkbox],[type=radio]){accent-color:#4a42c9;cursor:pointer}
+.sign-controls textarea{display:block;width:100%;min-height:110px;margin-top:8px;padding:10px;border:1px solid #cbd0e2;border-radius:9px;background:#fff;color:#24304d;font:inherit;font-size:15px}
+/* Dark mode inverts the whole site and turns the hues back, which loses strong colors. Here the hues are turned back part by part, so the page and the color boxes are only inverted twice and stay exact. */
+html[data-theme=dark]:has(.edit-stage){filter:invert(1)}
+html[data-theme=dark]:has(.edit-stage) :is(.app-shell>:not(main),.sign-back,.sign-intro,.usage-layout,.sign-heading,.edit-tools,.sign-controls>:not(.edit-color),.sign-preview>strong,.edit-strip button>span:last-child,.pdf-progress,.sign-error,.sign-action,.sign-privacy){filter:hue-rotate(180deg)}
+html[data-theme=dark]:has(.edit-stage) :is(body,.sign-page){background:#fdfcf8}html[data-theme=dark] .sign-preview:has(.edit-stage){background:#fffffa}html[data-theme=dark] .edit-stage{background:#f8f6ee}html[data-theme=dark] .sign-controls .edit-color{color:#675d41}
+html[data-theme=dark] :is(.edit-canvas,.edit-thumb,.edit-color input){filter:invert(1)}
+html[data-theme=dark] .edit-thumb img{filter:none}
+@media(max-width:700px){.edit-stage{padding:22px 6px}.edit-tools button,.edit-tools label{padding:10px 11px}}
+/* The page comes first here, so the controls that appear for a selected item do not push it down mid-drag. */
+@media(max-width:900px){.sign-editor:has(.edit-stage) .sign-preview{order:-1}}
