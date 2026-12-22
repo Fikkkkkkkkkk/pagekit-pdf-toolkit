@@ -6,22 +6,23 @@ from io import BytesIO
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader, PdfWriter
 from pypdf._codecs.core_font_metrics import CORE_FONT_METRICS
 from pypdf.errors import PdfReadError
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, StreamObject, TextStringObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NumberObject, StreamObject, TextStringObject
 
 from ...shared.pdf_overlay import FONT_NAMES, image_stream, pdf_literal, resource_dictionary, unique_name
 from ...shared.progress import ProgressReporter
 from ..pdf_to_word import ocr
 from ..pdf_to_word.validation import WordConversionError
-from .existing import _inverse, _times, copy_part, edit_words, give_annotations, in_box, move_annotations, take_rest
-from .fonts import EmbeddedFont, choose
-from .validation import EditValidationError, parse_edits, parse_flow
+from .existing import _inverse, _times, copy_part, edit_words, give_annotations, find_pictures, in_box, move_annotations, take_rest
+from .fonts import FILES, EmbeddedFont, choose, load
+from .validation import FAR, LIMIT, EditValidationError, parse_edits, parse_flow
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError)
 MAX_PIXELS = 25_000_000
+PICTURE_ABOVE, PICTURE_BELOW, PICTURE_PAD = 1.3, 0.6, 0.15  # How far the picture of an emoji or a word reaches around it, in parts of the text's size. As in the page editor's api.ts.
 NOTE = "1 1 m 19 1 l 19 14 l 10 14 l 5 19 l 5 14 l 1 14 l h B 5 5.5 m 15 5.5 l 5 9.5 m 12 9.5 l S"  # As in the page editor's PageEditor.tsx.
 CURVE = 0.5523  # Control-point distance that makes four curves an ellipse.
 # The page editor in the browser draws with these same numbers (frontend/src/features/edit-pdf/geometry.ts).
@@ -124,7 +125,11 @@ def _text(item: dict, names: dict) -> bytes:
         size, text, spacing = piece["size"], piece["text"], piece["spacing"] * 1000
         x, y = piece["x"] - width / 2, piece["y"] - height / 2
         if piece["emoji"] is not None:
-            data += f"q {piece['width']:.4f} 0 0 {-1.3 * size:.4f} {x:.4f} {y + .3 * size:.4f} cm {names['emoji'](piece['emoji'])} Do Q ".encode("ascii")
+            pad = PICTURE_PAD * size
+            data += f"q {piece['width'] + 2 * pad:.4f} 0 0 {-(PICTURE_ABOVE + PICTURE_BELOW) * size:.4f} {x - pad:.4f} {y + PICTURE_BELOW * size:.4f} cm {names['emoji'](piece['emoji'])} Do Q ".encode("ascii")
+            unseen = names["unseen"](text, piece["width"] / size * 1000)
+            if unseen:
+                data += f"BT {unseen[0]} {size:.3f} Tf 100 Tz 1 0 0 -1 {x:.4f} {y:.4f} Tm <{unseen[1]:04X}> Tj ET ".encode("ascii")
             continue
         own = piece["own"] and names["own"](piece["own"]["at"], max(code or 0 for code in piece["own"]["codes"]))
 
@@ -144,7 +149,7 @@ def _text(item: dict, names: dict) -> bytes:
                         shown += f"> {-extra:.2f} <".encode("ascii")
                     length += wide + spacing + (space if char == " " else 0)
                 return length, font, letters + shown + b">] TJ"
-            if _western(text) and not piece["rightToLeft"]:  # Only the other way knows where the spaces and brackets of an Arabic line go.
+            if _western(text) and not piece["rightToLeft"] and not piece["face"]:  # Only the other way knows where the spaces and brackets of an Arabic line go.
                 known = CORE_FONT_METRICS[FONT_NAMES[piece["font"]][piece["bold"] + 2 * piece["italic"]]].character_widths
                 length = sum(known.get({"'": "\u2019"}.get(char, char), known.get("default", 556)) + spacing + (space if char == " " else 0) for char in text)
                 return length, names["font"](piece), letters + f"{space * size / 1000:.4f} Tw ".encode("ascii") + pdf_literal(text) + b" Tj"
@@ -231,16 +236,25 @@ def _naming(writer: PdfWriter, holder, image, emoji, embedded: dict, found: dict
         }))
 
     def embedded_font(item):
-        face = choose(item["font"], item["bold"], item["italic"], item["text"])
+        return embed(choose(item["font"], item["bold"], item["italic"], item["text"], item["face"]))
+
+    def embed(face):
         if face not in embedded:
             embedded[face] = EmbeddedFont(writer, face)
         return named(fonts, "/PKEditFont", face, lambda: embedded[face].reference), embedded[face]
+
+    def unseen(text: str, width: float):
+        face = load(FILES["helvetica"] + ".ttf")
+        if face is None:
+            return None
+        name, font = embed(face)
+        return name, font.unseen(text, round(width))
 
     def own_font(at, highest):
         known = found.get(at)
         return known and highest < 256 ** known.step and (named(fonts, "/PKEditFont", id(known), lambda: known.reference), known)
 
-    return {"own": own_font, "font": font, "embedded": embedded_font, "state": state, "inverse": inverse, "copy": lambda item: named(pictures, "/PKEditCopy", tuple(item["source"].values()), lambda: copies[tuple(item["source"].values())]), "image": lambda item: named(pictures, "/PKEditImage", item["image"], lambda: image(item["image"])), "emoji": lambda index: named(pictures, "/PKEditEmoji", index, lambda: emoji(index))}
+    return {"own": own_font, "unseen": unseen, "font": font, "embedded": embedded_font, "state": state, "inverse": inverse, "copy": lambda item: named(pictures, "/PKEditCopy", tuple(item["source"].values()), lambda: copies[tuple(item["source"].values())]), "image": lambda item: named(pictures, "/PKEditImage", item["image"], lambda: image(item["image"])), "emoji": lambda index: named(pictures, "/PKEditEmoji", index, lambda: emoji(index))}
 
 
 def _color_of(values) -> str:
@@ -305,11 +319,90 @@ def _add_note(writer: PdfWriter, page, item: dict, matrix: tuple) -> None:
     page[NameObject("/Annots")] = ArrayObject([*page.get("/Annots", ArrayObject()).get_object(), writer._add_object(note)])
 
 
+def _change_note(page, item: dict, matrix: tuple) -> None:
+    """New words for a comment that the PDF already has, or none of it any more."""
+    # Known by its top left corner in the PDF, because PDF.js gives those without a drawing a size of its own.
+    corners = [_times((1, 0, 0, 1, item["at"]["x"] + across, item["at"]["y"] + down), matrix)[4:] for across, down in ((0, 0), (item["at"]["width"], item["at"]["height"]))]
+    x, y = min(corner[0] for corner in corners), max(corner[1] for corner in corners)
+    entries = list(page.get("/Annots", ArrayObject()).get_object())
+    for entry in entries:
+        note = entry.get_object()
+        if note.get("/Subtype") != "/Text" or "/Rect" not in note:
+            continue
+        left, bottom, right, top = map(float, note["/Rect"].get_object())
+        if max(abs(x - min(left, right)), abs(y - max(bottom, top))) < 0.5:
+            break
+    else:
+        raise EditValidationError("A comment could not be found. Choose the PDF again.")
+    if not item["gone"]:
+        note[NameObject("/Contents")] = TextStringObject(item["text"])
+        note.pop("/RC", None)  # The same words with styles.
+        return
+    gone = [note]
+    for _ in entries:  # Its window and the answers to it, and the answers to those.
+        gone += [each for each in (entry.get_object() for entry in entries) if not any(each is other for other in gone) and any(name in each and any(each[name].get_object() is other for other in gone) for name in ("/IRT", "/Parent"))]
+    page[NameObject("/Annots")] = ArrayObject(entry for entry in entries if not any(entry.get_object() is other for other in gone))
+
+
+def _erase(writer: PdfWriter, page, copy, matrix: tuple, scanned: list[dict]) -> bool:
+    """Paint over the old words in the picture of a scan itself, so that they are gone from the file. False when a picture is of a kind that cannot be changed."""
+    names = resource_dictionary(page, "/XObject")
+    pictures = copy.get_object()["/Resources"]["/XObject"]
+    spots = [(box, each["paper"]) for each in scanned for box in each["boxes"] + [{**mark, "angle": 0} for mark in each["marks"]]]
+    changed, own = {}, True
+    for forms, name, place in find_pictures(writer, copy.get_object(), matrix):
+        back, shapes = _inverse(place), []
+        for box, paper in spots:
+            x, y, turn = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, math.radians(box["angle"])
+            corners = [_times((1, 0, 0, 1, *(_times((1, 0, 0, 1, across, down), (math.cos(turn), math.sin(turn), -math.sin(turn), math.cos(turn), x, y))[4:])), back)[4:]
+                       for across, down in ((-box["width"] / 2 - .5, -box["height"] / 2 - .5), (box["width"] / 2 + .5, -box["height"] / 2 - .5), (box["width"] / 2 + .5, box["height"] / 2 + .5), (-box["width"] / 2 - .5, box["height"] / 2 + .5))]
+            if max(x for x, _ in corners) > 0 and min(x for x, _ in corners) < 1 and max(y for _, y in corners) > 0 and min(y for _, y in corners) < 1:
+                shapes.append((corners, paper))
+        if not shapes:
+            continue
+        original = forms[name].get_object()
+        try:
+            image = None if forms is not pictures or original.get("/ImageMask") or name in changed else original.decode_as_image()
+        except Exception:  # pypdf and Pillow raise many kinds of errors for pictures they cannot read.
+            image = None
+        if image is None:
+            own = False
+            continue
+        photo = original.get("/Filter") in ("/DCTDecode", ["/DCTDecode"])
+        gray = image.mode in ("1", "L")
+        image = image.convert("L" if gray else "RGB")
+        pen = ImageDraw.Draw(image)
+        for corners, paper in shapes:
+            color = tuple(round(value * 255) for value in paper)
+            pen.polygon([(x * image.width, (1 - y) * image.height) for x, y in corners], fill=round(sum(color) / 3) if gray else color)
+        if photo:
+            data = BytesIO()
+            image.save(data, "JPEG", quality=93)
+            stream = StreamObject()
+            stream.set_data(data.getvalue())
+            stream.update({
+                NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"), NameObject("/Width"): NumberObject(image.width), NameObject("/Height"): NumberObject(image.height),
+                NameObject("/ColorSpace"): NameObject("/DeviceGray" if gray else "/DeviceRGB"), NameObject("/BitsPerComponent"): NumberObject(8), NameObject("/Filter"): NameObject("/DCTDecode"),
+            })
+            changed[name] = writer._add_object(stream)
+        else:
+            changed[name] = image_stream(writer, image.tobytes(), image.width, image.height, gray)
+        if "/SMask" in original:
+            changed[name].get_object()[NameObject("/SMask")] = original.raw_get("/SMask")
+    pictures.update(changed)
+    for name in changed:
+        names.pop(name, None)
+    return own
+
+
 def _change_scan(writer: PdfWriter, page, matrix: tuple, pushes: list[dict], scanned: list[dict]) -> None:
     """Cover words of a scan and move what is below them. The page is one picture, so it is shown in parts that each move as one, the way the page editor does."""
     copy = copy_part(writer, page, matrix, lambda kind, xs, ys: False, lambda ys: True)
     name = unique_name(resource_dictionary(page, "/XObject"), "/PKEditScan")
+    # A list of its own, because other pages may use the same one.
+    page[NameObject("/Resources")] = DictionaryObject({key: DictionaryObject(each.get_object()) if isinstance(each.get_object(), DictionaryObject) else each for key, each in page["/Resources"].get_object().items()})
     resource_dictionary(page, "/XObject")[name] = copy
+    erased = _erase(writer, page, copy, matrix, scanned)
     media, crop = page.mediabox, page.cropbox
     back = _inverse(matrix)
     corners = [_times((1, 0, 0, 1, x, y), back)[4:] for x, y in ((max(media.left, crop.left), max(media.bottom, crop.bottom)), (min(media.right, crop.right), min(media.top, crop.top)))]
@@ -327,11 +420,16 @@ def _change_scan(writer: PdfWriter, page, matrix: tuple, pushes: list[dict], sca
         others = [other for other in pushes if other is not push]
         y = push["top"] if push["by"] > 0 else push["bottom"] - 0.5
         left, right = max(push["left"], 0), min(push["right"], wide)
+        if right <= left:
+            continue
+        if push["by"] >= FAR:  # Below what goes to another page, there is only paper.
+            drawn.append(f"{_rgb(scanned[0]['paper'], 'rg')} {numbers(left, y + shift(left + 1, y, others), right - left, tall)} re f")
+            continue
         drawn.append(part(left, y, right - left, 0.5, y + shift(left + 1, y, others) + min(push["by"], 0), abs(push["by"]) / 0.5))
     xs, ys = cuts(("left", "right"), wide), cuts(("top", "bottom"), tall)
     pieces = [(shift((x + right) / 2, (y + bottom) / 2, pushes), x, y, right - x, bottom - y) for x, right in zip(xs, xs[1:]) for y, bottom in zip(ys, ys[1:])]
     drawn += [part(*piece, piece[1] + by) for by, *piece in sorted(pieces, reverse=True)]
-    for each in scanned:
+    for each in () if erased else scanned:
         for box in each["boxes"] + [{**mark, "angle": 0} for mark in each["marks"]]:
             x, y, turn = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, math.radians(box["angle"])
             y += shift(x, y, pushes)
@@ -368,6 +466,8 @@ def _edit_page(writer: PdfWriter, page, number: int, items: list[dict], image, e
     for item in items:  # Before anything moves, because fields are known by their places.
         if item["type"] == "field":
             _fill_field(writer, page, item, matrix, lambda drawing: _naming(writer, drawing, image, emoji, embedded))
+        elif item["type"] == "note" and "at" in item:
+            _change_note(page, item, matrix)
     replaced = [item["replaces"] for item in items if "replaces" in item]
     boxes, pushes, marks, links = ([entry for each in replaced for entry in each[name] if name != "boxes" or not each["scan"]] for name in ("boxes", "pushes", "marks", "links"))
     pushes += more
@@ -379,9 +479,15 @@ def _edit_page(writer: PdfWriter, page, number: int, items: list[dict], image, e
     for item in items:
         if item.get("source") and not item["gone"] and "/Contents" in page:
             there = in_box(item["source"])
-            copies[tuple(item["source"].values())] = copy_part(writer, page, matrix, lambda kind, xs, ys: kind != "picture" or not there(xs, ys), lambda ys: True)
+            copies[tuple(item["source"].values())] = copy_part(writer, page, matrix, lambda kind, xs, ys: not there(kind, xs, ys), lambda ys: True)
+    # When the page is too full, what moves down must not cover its page number.
+    over = [] if scanned else [push for push in pushes if "filled" in push and push["filled"] + push["by"] > push["bottom"]]
+    footer = None
+    apart = (lambda kind, xs, ys: kind == "text" and any(push["left"] <= xs[0] <= push["right"] and ys[0] >= push["bottom"] for push in over)) if over else None
+    if over:
+        footer = copy_part(writer, page, matrix, lambda kind, xs, ys: not apart(kind, xs, ys), lambda ys: True)
     if boxes or samples or taken or scanned or more:
-        done, found = edit_words(writer, page, boxes, [] if scanned else pushes, marks, links, list(samples), taken, matrix, [box for each in scanned for box in each["boxes"]])
+        done, found = edit_words(writer, page, boxes, [] if scanned else pushes, marks, links, list(samples), taken, matrix, [box for each in scanned for box in each["boxes"]], apart)
         if not done:
             raise EditValidationError(f"Some words on page {number} cannot be changed, because of how this PDF stores them. Undo that change, or cover the words with a shape.")
     if scanned:
@@ -389,18 +495,26 @@ def _edit_page(writer: PdfWriter, page, number: int, items: list[dict], image, e
     notes = [item for item in items if item["type"] == "note"]
     items = [item for item in items if item.get("pieces", True) and not item.get("gone") and item["type"] not in ("note", "field")]
     for item in notes:
-        _add_note(writer, page, item, matrix)
-    if not items:
+        if "at" not in item:
+            _add_note(writer, page, item, matrix)
+    if not items and footer is None:
         return
     names = _naming(writer, page, image, emoji, embedded, found, copies, _inverse(matrix))
-    _draw_over(writer, page, b"".join(_draw(item, names) for item in items), matrix)
+    behind, front = (b"".join(_draw(item, names) for item in items if item["behind"] is where) for where in (True, False))
+    if footer is not None:
+        pictures = resource_dictionary(page, "/XObject")
+        name = unique_name(pictures, "/PKEditFooter")
+        pictures[name] = footer
+        front = ("q " + " ".join(f"{value:.6f}" for value in _inverse(matrix)) + f" cm {name} Do Q\n").encode("ascii") + front
+    _draw_over(writer, page, front, matrix, behind)
 
 
-def _draw_over(writer: PdfWriter, page, drawn: bytes, matrix: tuple) -> None:
+def _draw_over(writer: PdfWriter, page, drawn: bytes, matrix: tuple, behind: bytes = b"") -> None:
     # The page's own drawing is wrapped in q ... Q, so a scale or color it leaves behind does not move the additions.
     before, after = DecodedStreamObject(), DecodedStreamObject()
-    before.set_data(b"q\n")
-    after.set_data(b"\nQ\nq " + " ".join(f"{value:.6f}" for value in matrix).encode("ascii") + b" cm\n" + drawn + b"Q\n")
+    place = b"q " + " ".join(f"{value:.6f}" for value in matrix).encode("ascii") + b" cm\n"
+    before.set_data((place + behind + b"Q\n" if behind else b"") + b"q\n")
+    after.set_data(b"\nQ\n" + place + drawn + b"Q\n")
     original = page.get("/Contents")
     resolved = original.get_object() if original is not None else None
     existing = list(resolved) if isinstance(resolved, ArrayObject) else [page.raw_get("/Contents")] if resolved is not None else []
@@ -419,6 +533,14 @@ def _continue(writer: PdfWriter, flow: dict) -> None:
         target = writer.pages[flow["page"]]
         if unit != 1:
             target[NameObject("/UserUnit")] = FloatObject(unit)
+        if flow["keep"] and "/Contents" in page:
+            top, bottom = flow["keep"]
+            edge = lambda kind, xs, ys: bool(ys) and (max(ys) <= top + 1 or bottom <= min(ys) < FAR - 1)
+            pictures = resource_dictionary(target, "/XObject")
+            pictures[NameObject("/PKEditEdges")] = copy_part(writer, page, matrix, lambda *there: not edge(*there), lambda ys: True)
+            _draw_over(writer, target, ("q " + " ".join(f"{value:.6f}" for value in _inverse(matrix)) + " cm /PKEditEdges Do Q\n").encode("ascii"), _page_matrix(target))
+        if flow["paper"]:  # The next page of a scan looks like the same paper.
+            _draw_over(writer, target, f"{_rgb(flow['paper'], 'rg')} 0 0 {LIMIT} {LIMIT} re f ".encode("ascii"), _page_matrix(target))
     else:
         target = writer.pages[flow["page"]]
         edit_words(writer, target, [], [flow["room"]], [], [], [], [], _page_matrix(target))
@@ -430,6 +552,26 @@ def _continue(writer: PdfWriter, flow: dict) -> None:
         within = _times(_inverse(matrix), (1, 0, 0, 1, 0, flow["at"] - flow["from"]))
         _draw_over(writer, target, ("q " + " ".join(f"{value:.6f}" for value in within) + f" cm {name} Do Q\n").encode("ascii"), place)
         give_annotations(target, entries, _times(within, place))
+
+
+def _forget_unused(writer: PdfWriter) -> None:
+    """Leave out what nothing in the PDF uses any more, such as the drawing of a page from before its words were changed."""
+    waiting, used = [writer._root_object, writer._info, writer._ID], set()
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, IndirectObject):
+            if value.idnum in used:
+                continue
+            used.add(value.idnum)
+            waiting.append(value.get_object())
+        elif isinstance(value, dict):
+            waiting += [value.raw_get(name) for name in value]
+        elif isinstance(value, list):
+            waiting += list.__iter__(value)
+    for reference in (writer._root_object.indirect_reference, getattr(writer._info, "indirect_reference", None)):
+        if reference:
+            used.add(reference.idnum)
+    writer._objects = [each if number in used else None for number, each in enumerate(writer._objects, 1)]
 
 
 def edit_document(pdf_path: Path, image_paths: list[Path], emoji_paths: list[Path], raw_edits: str, progress: ProgressReporter | None = None, raw_flow: str = "") -> BytesIO:
@@ -460,7 +602,7 @@ def edit_document(pdf_path: Path, image_paths: list[Path], emoji_paths: list[Pat
         for number, items in pages.items():
             if progress:
                 progress.check()
-            _edit_page(writer, writer.pages[number - 1], number, items, image, emoji, embedded, [flow["take"]] if flow and flow["page"] == number else [])
+            _edit_page(writer, writer.pages[number - 1], number, items, image, emoji, embedded, flow["take"] if flow and flow["page"] == number else [])
             if progress:
                 progress.advance("Adding your edits")
         if flow:
@@ -471,6 +613,7 @@ def edit_document(pdf_path: Path, image_paths: list[Path], emoji_paths: list[Pat
             writer.root_object["/AcroForm"].get_object().pop("/XFA", None)  # A second copy of the form, which would still have the old values.
         if progress:
             progress.set_phase("Writing edited PDF")
+        _forget_unused(writer)
         writer.write(output)
         if progress:
             progress.advance("Writing edited PDF")

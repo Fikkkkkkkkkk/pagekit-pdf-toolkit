@@ -20,6 +20,16 @@ FILES = {"helvetica": "arial", "times": "times", "courier": "cour"}
 NAMES = {"arial": "Arial", "times": "TimesNewRoman", "cour": "CourierNew", "msyh": "MicrosoftYaHei", "malgun": "MalgunGothic", "seguisym": "SegoeUISymbol"}
 # For letters that the chosen font lacks: signs such as ✓, Chinese and Japanese, and Korean. Each as regular and bold.
 OTHERS = (("seguisym.ttf", "seguisym.ttf"), ("msyh.ttc", "msyhbd.ttc"), ("malgun.ttf", "malgunbd.ttf"))
+# Fonts that many PDFs use, each as regular, bold, italic, and both. When the PDF's own copy lacks a letter, the whole font can take over.
+SYSTEM = {
+    "calibri": ("Calibri", "calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"), "cambria": ("Cambria", "cambria.ttc", "cambriab.ttf", "cambriai.ttf", "cambriaz.ttf"),
+    "georgia": ("Georgia", "georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf"), "verdana": ("Verdana", "verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf"),
+    "tahoma": ("Tahoma", "tahoma.ttf", "tahomabd.ttf"), "trebuchet": ("TrebuchetMS", "trebuc.ttf", "trebucbd.ttf", "trebucit.ttf", "trebucbi.ttf"),
+    "segoe": ("SegoeUI", "segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"), "candara": ("Candara", "candara.ttf", "candarab.ttf", "candarai.ttf", "candaraz.ttf"),
+    "constantia": ("Constantia", "constan.ttf", "constanb.ttf", "constani.ttf", "constanz.ttf"), "corbel": ("Corbel", "corbel.ttf", "corbelb.ttf", "corbeli.ttf", "corbelz.ttf"),
+    "garamond": ("Garamond", "gara.ttf", "garabd.ttf", "garait.ttf"), "bookman": ("BookmanOldStyle", "bookos.ttf", "bookosb.ttf", "bookosi.ttf", "bookosbi.ttf"),
+}
+SYSTEM_NAMES = {file.split(".")[0]: name + style for name, *files in SYSTEM.values() for file, style in zip(files, ("", "-Bold", "-Italic", "-BoldItalic"))}
 MIRRORED = dict(zip("()[]{}<>«»", ")(][}{><»«"))
 JOINER, NON_JOINER, TATWEEL, SHADDA = "\u200d", "\u200c", "\u0640", "\u0651"
 
@@ -28,8 +38,8 @@ class Face:
     def __init__(self, path: Path):
         self.data = path.read_bytes()
         stem = path.stem.lower()
-        family = next(name for name in NAMES if stem.startswith(name))
-        self.name = NAMES[family] + {"": "", "bd": "-Bold", "i": "-Italic", "bi": "-BoldItalic"}.get(stem[len(family):], "")
+        family = next((name for name in NAMES if stem.startswith(name)), "")
+        self.name = SYSTEM_NAMES[stem] if stem in SYSTEM_NAMES else NAMES[family] + {"": "", "bd": "-Bold", "i": "-Italic", "bi": "-BoldItalic"}.get(stem[len(family):], "")
         self.tables = {}
         start = self.u32(12) if self.data[:4] == b"ttcf" else 0  # Of several fonts in one file, the first.
         for index in range(self.u16(start + 4)):
@@ -244,8 +254,12 @@ def load(name: str) -> Face | None:
         return None
 
 
-def choose(font: str, bold: bool, italic: bool, text: str) -> Face:
+def choose(font: str, bold: bool, italic: bool, text: str, named: str | None = None) -> Face:
     """The font that has every letter. Where the italic lacks some, as for Arabic, the text stands upright, as in browsers."""
+    if named and len(SYSTEM[named]) > 1 + bold + 2 * italic:
+        face = load(SYSTEM[named][1 + bold + 2 * italic])
+        if face is not None and face.missing(text) is None:
+            return face
     lacking = None
     for leaning in ((True, False) if italic else (False,)):
         style = {(True, True): "bi", (True, False): "bd", (False, True): "i", (False, False): ""}[bold, leaning]
@@ -269,9 +283,9 @@ def right_to_left(line: str) -> bool:
     return next((kind != "L" for kind in map(unicodedata.bidirectional, line) if kind in ("L", "R", "AL")), False)
 
 
-def _runs(line: str, rightward: bool = False) -> list[tuple[str, bool]]:
+def _runs(line: str, rightward: bool | None = None) -> list[tuple[str, bool]]:
     """Pieces of a line from left to right as they are seen, each with whether it reads right to left (Unicode bidi, without embeddings)."""
-    base = int(rightward or right_to_left(line))
+    base = int(right_to_left(line) if rightward is None else rightward)  # A few Arabic words can be part of an English line.
     kinds = [unicodedata.bidirectional(char) for char in line]
     strong = "R" if base else "L"
     before, numbers = strong, "EN"
@@ -291,6 +305,22 @@ def _runs(line: str, rightward: bool = False) -> list[tuple[str, bool]]:
             if kinds[index] == "ET" and 0 <= index - step < len(kinds) and kinds[index - step] == "EN":
                 kinds[index] = "EN"
     kinds = ["N" if kind in ("EN", "AN") else kind for kind in kinds]
+    waiting: list[int] = []
+    pairs = []
+    for index, char in enumerate(line):  # Both brackets of a pair go the same way.
+        if char in "([{":
+            waiting.append(index)
+        elif char in ")]}":
+            while waiting:
+                start = waiting.pop()
+                if line[start] + char in ("()", "[]", "{}"):
+                    pairs.append((start, index))
+                    break
+    for start, end in sorted(pairs):
+        inside = {"R" if kind == "N" else kind for kind in kinds[start + 1:end]} & {"L", "R"}
+        if inside:
+            earlier = next(("R" if kind == "N" else kind for kind in reversed(kinds[:start]) if kind in ("L", "R", "N")), strong)
+            kinds[start] = kinds[end] = strong if strong in inside else inside.pop() if earlier != strong else strong
     index = 0
     while index < len(kinds):
         if kinds[index] in ("L", "R", "N"):
@@ -411,7 +441,11 @@ class EmbeddedFont:
         self.widths[code] = width
         return code
 
-    def show(self, line: str, space: float, rightward: bool = False) -> tuple[float, list[tuple[int, float]]]:
+    def unseen(self, text: str, width: float) -> int:
+        """A glyph that shows nothing, for the words of a picture, so that they can be searched and copied."""
+        return self._code((), text, width)
+
+    def show(self, line: str, space: float, rightward: bool | None = None) -> tuple[float, list[tuple[int, float]]]:
         """The line's width, and its glyphs with the step back before each."""
         width, step, glyphs = 0.0, 0.0, []
         for text, reversed_ in _runs(line, rightward):

@@ -6,26 +6,31 @@ export type Letter = { text: string; x: number; y: number; width: number; size: 
 export type Row = { left: number; right: number; base: number; size: number }
 /** Widths are the letters' own, in parts of the block's size, to match another font to them. */
 export type Block = { widths: number[]; runs: Run[]; marks: Picture[]; links: Point[]; rows: Row[]; angle: number; size: number; leading: number; indent: number; align: Align; near: number; far: number }
-export type PdfFont = { font: Font; bold: boolean; italic: boolean; own: Omit<Own, 'at'> | null }
+export type PdfFont = { face?: string; font: Font; bold: boolean; italic: boolean; own: Omit<Own, 'at'> | null }
 
 /** Where a picture or a shape is on the page, to know what is beside and below a paragraph. Shapes have a color, and images their place in the order of drawing, unless PDF.js draws several as one. */
 export type Picture = { left: number; right: number; top: number; bottom: number; color?: string; order?: number }
+/** Where each showing of words has the middles of its letters, and each shape its corners, in the order of drawing. */
+export type Steps = { words: Point[][]; shapes: Point[][] }
 type Matrix = number[]
 type Glyph = { unicode: string; fontChar: string; width: number; originalCharCode: number; isSpace: boolean; isInFont: boolean }
-type Cluster = { text: string; at: [number, number]; left: number; right: number; size: number; rise: number; font: string; color: string }
+type Cluster = { text: string; at: [number, number]; left: number; right: number; size: number; rise: number; font: string; color: string; turned?: boolean }
 type Line = Row & { clusters: Cluster[]; angle: number; spacing: number }
 
 const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/
 const MARK = /^\p{M}+$/u
 const MIRRORED: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '«': '»', '»': '«', '<': '>', '>': '<' }
-const LIST_MARK = /^(\(?([a-z]|[ivx]+|\d{1,3}|\d+(\.\d+)+)[.)]?|[^\p{L}\p{N}\p{M}\s"'“‘(\[])$/iu
-export const isRightToLeft = (text: string) => /^\P{L}*[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(text)
+const LIST_MARK = /^(\(?([a-z]|[ivx]+)[.)]|o|\(?(\d{1,3}|\d+(\.\d+)+)[.)]?|[^\p{L}\p{N}\p{M}\s"'“‘(\[])$/iu
+/** By its first letter, or by an unseen mark before it for lines such as an English one that starts with an Arabic word. */
+export const isRightToLeft = (text: string) => /^[^\p{L}\u200e\u200f]*[\u200f\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(text)
+/** Whether most letters are Arabic or Hebrew. */
+const mostlyRightToLeft = (letters: string[]) => letters.filter(letter => RIGHT_TO_LEFT.test(letter)).length * 2 > letters.length
 
 const times = ([a, b, c, d, e, f]: Matrix, [g, h, i, j, k, l]: Matrix): Matrix => [a * g + b * i, a * h + b * j, c * g + d * i, c * h + d * j, e * g + f * i + k, e * h + f * j + l]
 
 /** Follow the page's drawing commands to find every letter that can be seen. Also gathers what each font can show. */
-export function readLetters(OPS: Record<string, number>, list: { fnArray: number[]; argsArray: unknown[] }, viewport: Matrix, fonts: Map<string, PdfFont>): { letters: Letter[]; pictures: Picture[] } {
-  const letters: Letter[] = [], pictures: Picture[] = [], saved: State[] = []
+export function readLetters(OPS: Record<string, number>, list: { fnArray: number[]; argsArray: unknown[] }, viewport: Matrix, fonts: Map<string, PdfFont>): { letters: Letter[]; pictures: Picture[]; steps: Steps } {
+  const steps: Steps = { words: [], shapes: [] }, letters: Letter[] = [], pictures: Picture[] = [], saved: State[] = []
   type State = { page: Matrix; font: string; size: number; letter: number; word: number; stretch: number; leading: number; rise: number; mode: number; color: string; stroke: string }
   let state: State = { page: viewport, font: '', size: 0, letter: 0, word: 0, stretch: 1, leading: 0, rise: 0, mode: 0, color: '#000000', stroke: '#000000' }
   let line: Matrix = [1, 0, 0, 1, 0, 0], text = line, annotation = 0, order = -1
@@ -56,8 +61,11 @@ export function readLetters(OPS: Record<string, number>, list: { fnArray: number
       case OPS.setTextRenderingMode: state.mode = args[0]; break
       case OPS.constructPath: {
         const [paint, , edges] = args as unknown as [number, unknown, ArrayLike<number> | null]
+        steps.shapes.push([])
         if (paint === OPS.endPath || !edges) break  // An outline that only cuts off what is drawn next.
         const corners = [[edges[0], edges[1]], [edges[2], edges[1]], [edges[0], edges[3]], [edges[2], edges[3]]].map(([x, y]) => times([1, 0, 0, 1, x, y], state.page)), xs = corners.map(corner => corner[4]), ys = corners.map(corner => corner[5])
+        if (annotation) break
+        steps.shapes[steps.shapes.length - 1] = corners.map(([, , , , x, y]) => [x, y])
         pictures.push({ left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys), color: paint === OPS.stroke || paint === OPS.closeStroke ? state.stroke : state.color })
         break
       }
@@ -72,13 +80,15 @@ export function readLetters(OPS: Record<string, number>, list: { fnArray: number
       case OPS.setStrokeRGBColor: state.stroke = colorOf(args); break
       case OPS.setFillColorN: state.color = ''; break
       case OPS.showText: {
-        const font = fonts.get(state.font)
+        const font = fonts.get(state.font), middles: Point[] = []
+        steps.words.push(middles)
         for (const glyph of args[0] as (Glyph | number | null)[]) {
           if (typeof glyph === 'number') { text = times([1, 0, 0, 1, -glyph / 1000 * state.size * state.stretch, 0], text); continue }
           if (!glyph) continue
           const step = (glyph.width / 1000 * state.size + state.letter + (glyph.isSpace ? state.word : 0)) * state.stretch
           const [a, b, c, d, x, y] = times([1, 0, 0, 1, 0, state.rise], times(text, state.page))
-          const turned = state.size < 0 ? -1 : 1
+          const turned = state.size < 0 ? -1 : 1, half = glyph.width / 2000 * state.size * state.stretch
+          if (!annotation) middles.push([x + half * a + state.size * .25 * c, y + half * b + state.size * .25 * d])
           // Symbols without a real character are known in the browser by a code of its own.
           const letter = /^[\ue000-\uf8ff]$/.test(glyph.unicode) && font?.own && glyph.fontChar?.length === 1 ? glyph.fontChar : glyph.unicode
           if (font?.own && letter.length === 1 && glyph.isInFont && !font.own.letters.has(letter)) font.own.letters.set(letter, glyph.originalCharCode)
@@ -91,14 +101,33 @@ export function readLetters(OPS: Record<string, number>, list: { fnArray: number
     }
   })
   for (const picture of pictures) if (picture.order !== undefined && [-2, -1, 0].some(from => [0, 1, 2].every(step => images[picture.order! + from + step] === images[picture.order!]))) picture.order = undefined
-  return { letters: letters.filter(({ text: value, size }) => value && size >= 2), pictures }
+  return { letters: letters.filter(({ text: value, size }) => value && size >= 2), pictures, steps }
+}
+
+/** Around right-to-left words, some PDFs name a bracket after the one that looks the other way. One that no other bracket on the line goes with is named after how it must look. */
+function namedBrackets(seen: Cluster[]): Cluster[] {
+  const next = [...seen], filled = (from: number, step: number) => { let at = from; while (seen[at] && !seen[at].text.trim()) at += step; return at }
+  const rightward = (at: number) => RIGHT_TO_LEFT.test(seen[at]?.text ?? '') && /\p{L}/u.test(seen[at].text)
+  for (const [open, close] of ['()', '[]', '{}']) {
+    const waiting: number[] = [], alone = new Set<number>()
+    seen.forEach(({ text }, at) => { if (text === open) waiting.push(at); else if (text === close && waiting.pop() === undefined) alone.add(at) })
+    waiting.forEach(at => alone.add(at))
+    for (const at of alone) {
+      const before = filled(at - 1, -1), after = filled(at + 1, 1), left = rightward(after), right = rightward(before)
+      // It goes with the nearer word when there are such words on both sides.
+      const opens = left && (!right || seen[after].left - seen[at].right < seen[at].left - seen[before].right)
+      const near = opens ? seen[after].left - seen[at].right : right ? seen[at].left - seen[before].right : Infinity, other = seen[opens ? before : after], away = !other ? Infinity : opens ? seen[at].left - other.right : other.left - seen[at].right
+      if (near <= away + .5 && seen[at].text !== (opens ? open : close)) next[at] = { ...seen[at], text: opens ? open : close, turned: true }
+    }
+  }
+  return next
 }
 
 /** Letters from left to right, put in the order they are read. */
-function readingOrder(seen: Cluster[]): Cluster[] {
-  const letters = seen.map(cluster => cluster.text).join('').match(/\p{L}/gu) ?? []
-  const base = letters.filter(letter => RIGHT_TO_LEFT.test(letter)).length * 2 > letters.length
-  if (!letters.some(letter => RIGHT_TO_LEFT.test(letter))) return seen
+function readingOrder(drawn: Cluster[], base: boolean): Cluster[] {
+  const letters = drawn.map(cluster => cluster.text).join('').match(/\p{L}/gu) ?? []
+  if (!letters.some(letter => RIGHT_TO_LEFT.test(letter))) return drawn
+  const seen = namedBrackets(drawn)
   const strong = seen.map(({ text }) => RIGHT_TO_LEFT.test(text) && /[\p{L}\p{M}]/u.test(text) ? 'R' : /[\p{L}\p{N}]/u.test(text) ? 'L' : '')
   // Spaces and punctuation go with the words on both sides, or else with the line.
   const kinds = strong.map((kind, at) => {
@@ -232,7 +261,7 @@ function withMarks(blocks: Block[], pictures: Picture[]): Block[] {
   const joined = blocks.map(block => {
     const [row] = block.rows, { size } = block
     if (block.angle || block.align !== 'left' && block.align !== 'justify' || !/^["'“‘(]?\p{L}/u.test(text(block)) || isRightToLeft(text(block))) return block
-    const mark = blocks.find(({ rows: [other], angle, ...rest }) => !angle && Math.abs(other.base - row.base) < size * .1 && other.right < row.left && row.left - other.right < size * 4 && /^([^\p{L}\p{N}\s]|\(?\w{1,4}[.)]|\d+(\.\d+)+)$/u.test(rest.runs.map(run => run.text).join('')))
+    const mark = blocks.find(({ rows: [other], angle, ...rest }, at) => !gone.has(blocks[at]) && !angle && Math.abs(other.base - row.base) < size * .1 && other.right < row.left && row.left - other.right < size * 4 && /^([^\p{L}\p{N}\s]|\(?\w{1,4}[.)]|\d+(\.\d+)+)$/u.test(rest.runs.map(run => run.text).join('')))
     // A border between them makes them two cells of a table. A symbol that only its own font has must be known there.
     if (!mark || !mark.runs.every(({ text: words, own }) => /^[\w.()•*–—-]+$/.test(words) || own && [...words].every(letter => own.letters.has(letter))) || pictures.some(({ left, right, top, bottom }) => right - left < 2 && left > mark.rows[0].right - 1 && right < row.left + 1 && top < row.base - size * .3 && bottom > row.base - size * .3)) return block
     gone.add(mark)
@@ -250,6 +279,7 @@ export function readBlocks(letters: Letter[], fonts: Map<string, PdfFont>, page:
   const listed = new Set(lines.filter(line => LIST_MARK.test(words(line))))
   const margin = Math.min(...lines.filter(line => !line.angle).map(line => line.left)), places = links.map((link): Point => [(link.left + link.right) / 2, (link.top + link.bottom) / 2])
   const bold = (line: Line) => line.clusters.filter(cluster => cluster.text.trim()).map(cluster => fonts.get(cluster.font)?.bold ?? false)
+  const leftward = (line: Line) => mostlyRightToLeft(words(line).match(/\p{L}/gu) ?? [])
   const beside = (line: Line, other: Line) => other.angle === line.angle && other !== line && Math.abs(other.base - line.base) < line.size * .6
   for (const first of lines) {
     if (used.has(first)) continue
@@ -264,6 +294,8 @@ export function readBlocks(letters: Letter[], fonts: Map<string, PdfFont>, page:
       const last = rows[rows.length - 1], pitch = rows.length > 1 ? last.base - rows[rows.length - 2].base : 0
       const next = lines.find(line => !used.has(line) && !listed.has(line) && line.angle === last.angle && line.base > last.base + last.size * .8 && line.base < last.base + last.size * 2.3 && line.left < last.right && line.right > last.left)
       if (!next || Math.abs(next.size - last.size) > last.size * .06 || pitch && Math.abs(next.base - last.base - pitch) > pitch * .06 || isRightToLeft(words(next)) !== rightward) break
+      // Lines in the two directions that share no font have nothing to do with each other.
+      if (leftward(last) !== leftward(next) && !last.clusters.some(({ text, font }) => text.trim() && next.clusters.some(other => other.text.trim() && other.font === font))) break
       const starts = (line: Line) => rightward ? -line.right : line.left, ends = (line: Line) => rightward ? -line.left : line.right
       // Long lines that end at the same place are a paragraph, whatever is beside them.
       const flush = rows.length > 1 && words(last).length > 25 && Math.abs(ends(last) - ends(rows[rows.length - 2])) < 1
@@ -290,8 +322,9 @@ export function readBlocks(letters: Letter[], fonts: Map<string, PdfFont>, page:
       used.add(next); rows.push(next)
     }
     const { size, angle } = rows[0], runs: (Run & { from: string })[] = [], widths: number[] = [], marks = rows.map(line => marksOf(line, pictures))
+    const base = mostlyRightToLeft(rows.map(words).join('').match(/\p{L}/gu) ?? [])
     rows.forEach((line, at) => {
-      const ordered = readingOrder(line.clusters), before = runs[runs.length - 1], spacing = line.spacing || undefined
+      const ordered = readingOrder(line.clusters, base), before = runs[runs.length - 1], spacing = line.spacing || undefined
       if (at && before && !/[-\s]$/.test(before.text)) before.text += ' '
       for (const cluster of ordered) {
         const own = fonts.get(cluster.font) ?? PLAIN, last = runs[runs.length - 1], ratio = Math.round(cluster.size / size * 50) / 50, rise = Math.abs(cluster.rise) < size * .1 ? 0 : cluster.rise / size
@@ -299,13 +332,14 @@ export function readBlocks(letters: Letter[], fonts: Map<string, PdfFont>, page:
         const link = angle ? undefined : places[links.findIndex(({ left, right, top, bottom }) => left <= middle && right >= middle && top < line.base - size * .25 && bottom > line.base - size * .25)]
         const extra = { underline: has('underline'), strike: has('strike'), marker: over.find(({ kind }) => kind === 'marker')?.mark.color, link, spacing }
         const alike = last && last.underline === extra.underline && last.strike === extra.strike && last.marker === extra.marker && last.link === link && last.spacing === spacing
-        const same = last && last.from === cluster.font && last.size === ratio && Math.abs(last.rise - rise) < .05 && last.color === cluster.color
+        const same = last && last.from === cluster.font && !cluster.turned && last.own !== undefined === (own.own !== null) && last.size === ratio && Math.abs(last.rise - rise) < .05 && last.color === cluster.color
         if (last && alike && (same || !cluster.text.trim())) last.text += cluster.text
-        else { runs.push({ text: cluster.text, from: cluster.font, font: own.font, bold: own.bold, italic: own.italic, size: ratio, rise, color: cluster.color, own: own.own ? { ...own.own, at: cluster.at } : undefined, ...extra }); widths.push(0) }
+        else { runs.push({ text: cluster.text, from: cluster.font, font: own.font, face: own.face, bold: own.bold, italic: own.italic, size: ratio, rise, color: cluster.color, own: own.own && !cluster.turned ? { ...own.own, at: cluster.at } : undefined, ...extra }); widths.push(0) }
         if (cluster.text.trim()) widths[widths.length - 1] += (cluster.right - cluster.left) / size
       }
     })
     for (const run of runs) run.text = run.text.replace(/ (?=\p{M})/gu, '').replace(/ +/g, ' ')
+    if (isRightToLeft(runs.map(run => run.text).join('')) !== base) runs[0].text = (base ? '\u200f' : '\u200e') + runs[0].text
     const last = rows[rows.length - 1], left = Math.min(...rows.map(row => row.left)), right = Math.max(...rows.map(row => row.right)), body = rows.length > 1 ? rows.slice(1) : rows
     const even = rows.length > 1 && rows.slice(0, -1).every(row => Math.abs((rightward ? row.left - left : right - row.right)) < 1)
     // A single line may grow to the page's margins, or up to what is beside it.

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { readScan } from './api'
-import { pageBlocks, scanBlocks } from './geometry'
-import { readBlocks, readLetters, type PdfFont, type Picture } from './reading'
-import type { Area, Field, Font, ImageAsset, PageBlock, PageSize } from './types'
+import { calculationOf } from './calculate'
+import { drawings, holds, pageBlocks, scanBlocks } from './geometry'
+import { readBlocks, readLetters, type PdfFont, type Picture, type Steps } from './reading'
+import type { Area, Field, Font, ImageAsset, PageBlock, PageSize, Point } from './types'
 
-export type Hidden = { images: Area[]; fields: string[] }
+/** With `clear`, the page shows what is behind it. */
+export type Hidden = { images: Area[]; fields: string[]; clear?: boolean }
+export type Note = { source: Area; name: string; was: string; color: string }
 export type OpenPdf = {
   id: string
   sizes: PageSize[]
@@ -16,8 +19,12 @@ export type OpenPdf = {
   /** Whether a page is a scan whose words were not read yet, and reading them, after which they are among its paragraphs. */
   isScan: (page: number) => Promise<boolean>
   readScan: (page: number) => Promise<void>
+  /** Start reading a scan before it is asked for, one page at a time. */
+  readAhead: (page: number) => void
   pictures: (page: number) => Promise<Picture[]>
-  /** The places of the images that can be moved, the largest first. */
+  /** The comments that a page already has. */
+  notes: (page: number) => Promise<Note[]>
+  /** The places of the images and drawings that can be moved, the largest first. */
   images: (page: number) => Promise<Area[]>
   /** One of those images alone, as it shows on the page. */
   imageAt: (page: number, area: Area) => Promise<string>
@@ -39,17 +46,18 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
       const { width, height } = (await pdf.getPage(index + 1)).getViewport({ scale: 1 })
       return { width, height }
     }))
-    const fonts = new Map<string, PdfFont>(), loading = new Map<string, Promise<void>>(), faces: FontFace[] = [], pages = new Map<number, Promise<PageBlock[]>>(), pictures = new Map<number, Promise<Picture[]>>()
+    const fonts = new Map<string, PdfFont>(), loading = new Map<string, Promise<void>>(), faces: FontFace[] = [], pages = new Map<number, Promise<PageBlock[]>>(), pictures = new Map<number, Promise<Picture[]>>(), steps = new Map<number, Steps>()
     let closed = false
     const fields: Field[] = []
     for (let number = 1; number <= sizes.length && (number > 1 || await pdf.getFieldObjects()); number++) {
       const page = await pdf.getPage(number), view = page.getViewport({ scale: 1 }).transform
       for (const widget of await page.getAnnotations()) {
         const kind = widget.fieldType === 'Tx' ? 'text' : widget.fieldType === 'Ch' ? 'choice' : widget.checkBox ? 'check' : widget.radioButton && 'radio'
-        if (widget.subtype !== 'Widget' || !kind || widget.readOnly || widget.hidden || widget.password) continue
+        const counted = kind === 'text' ? calculationOf(widget.actions) : {}
+        if (widget.subtype !== 'Widget' || !kind || widget.readOnly && !counted.sum || widget.hidden || widget.password) continue
         const { fontName = '', fontSize = 0, fontColor } = widget.defaultAppearanceData ?? {}, value = Array.isArray(widget.fieldValue) ? widget.fieldValue[0] ?? '' : widget.fieldValue ?? ''
         const hex = (color?: ArrayLike<number> | null) => color ? `#${[...Array.from(color)].map(part => part.toString(16).padStart(2, '0')).join('')}` : null
-        fields.push({ ...boxOf(widget.rect, view), id: widget.id, page: number, name: widget.fieldName, kind, label: widget.alternativeText || widget.fieldName,
+        fields.push({ ...boxOf(widget.rect, view), ...counted, id: widget.id, page: number, name: widget.fieldName, kind, label: widget.alternativeText || widget.fieldName,
           value: kind === 'check' ? value === widget.exportValue : kind === 'radio' ? value === widget.buttonValue : String(value).replace(/\r\n?/g, '\n'),
           options: (widget.options ?? []).map((option: { exportValue: string; displayValue: string }) => ({ value: option.exportValue, label: option.displayValue })),
           lines: widget.multiLine === true, cells: widget.comb ? widget.maxLen : 0, limit: widget.maxLen || 10_000, font: fontStyle(fontName.replace(/^TiRo/, 'Times')).font, size: fontSize, color: hex(fontColor) ?? '#000000',
@@ -70,7 +78,7 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
         fonts.set(id, { ...fontStyle(font.name ?? '', font.fallbackName), own })
       }
       const found = readLetters(OPS, list, page.getViewport({ scale: 1 }).transform, fonts)
-      pictures.set(number, Promise.resolve(found.pictures))
+      pictures.set(number, Promise.resolve(found.pictures)); steps.set(number, found.steps)
       return { ...found, links: (await page.getAnnotations()).flatMap(({ subtype, rect }: { subtype: string; rect: number[] }) => {
         if (subtype !== 'Link') return []
         const { x, y, width, height } = boxOf(rect, page.getViewport({ scale: 1 }).transform)
@@ -87,21 +95,33 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
     const areaOf = ({ left, right, top, bottom }: Picture): Area => ({ x: left, y: top, width: right - left, height: bottom - top, angle: 0 })
     /** Tells the renderer which images and form fields to draw. It may draw several at once, which then count as several. */
     async function filter(number: number, { images: areas, fields: names }: Hidden, others: boolean) {
-      const orders = new Set((await picturesOf(number)).filter(picture => picture.order !== undefined && areas.some(area => samePlace(areaOf(picture), area))).map(({ order }) => order))
+      const orders = new Set((await picturesOf(number)).filter(picture => picture.order !== undefined && areas.some(area => area.all ? holds(area, areaOf(picture)) : samePlace(areaOf(picture), area))).map(({ order }) => order))
+      const wholes = areas.filter(({ all }) => all), { words, shapes } = steps.get(number)!, counted = { words: [] as number[], shapes: [] as number[] }
+      const within_ = (points: Point[] = []) => wholes.some(area => points.filter(([x, y]) => holds(area, { x, y, width: 0, height: 0 })).length > points.length / 2)
+      const whole = (points: Point[] = []) => points.length > 0 && wholes.some(area => points.every(([x, y]) => holds(area, { x, y, width: 0, height: 0 })))
       const starts: number[] = [], within: boolean[] = []  // How many images come before each step, and whether it draws a hidden field.
-      const PAINT = new Set([OPS.showText, OPS.shadingFill, OPS.paintSolidColorImageMask]), COUNTS = new Map<number, (args: unknown[]) => number>([
+      const PAINT = new Set([OPS.shadingFill, OPS.paintSolidColorImageMask]), COUNTS = new Map<number, (args: unknown[]) => number>([
         [OPS.paintImageXObject, () => 1], [OPS.paintInlineImageXObject, () => 1], [OPS.paintImageMaskXObject, () => 1],
         [OPS.paintImageXObjectRepeat, args => (args[3] as ArrayLike<number>).length / 2], [OPS.paintImageMaskXObjectRepeat, args => (args[5] as ArrayLike<number>).length / 2],
         [OPS.paintInlineImageXObjectGroup, args => (args[1] as unknown[]).length], [OPS.paintImageMaskXObjectGroup, args => (args[0] as unknown[]).length]])
       return (index: number, { fnArray, argsArray }: { fnArray: number[]; argsArray: unknown[][] }) => {
         for (let at = starts.length; at <= index; at++) {
           within.push(fnArray[at] === OPS.beginAnnotation ? names.includes(argsArray[at][0] as string) : at > 0 && within[at - 1] && fnArray[at - 1] !== OPS.endAnnotation)
+          counted.words.push(at ? counted.words[at - 1] + Number(fnArray[at - 1] === OPS.showText) : 0); counted.shapes.push(at ? counted.shapes[at - 1] + Number(fnArray[at - 1] === OPS.constructPath) : 0)
           starts.push(at ? starts[at - 1] + (COUNTS.get(fnArray[at - 1])?.(argsArray[at - 1]) ?? 0) : 0)
         }
         if (within[index]) return false
         if (COUNTS.has(fnArray[index])) return orders.has(starts[index]) !== others
-        return others || !PAINT.has(fnArray[index]) && !(fnArray[index] === OPS.constructPath && argsArray[index][0] !== OPS.endPath)
+        if (fnArray[index] === OPS.showText) return within_(words[counted.words[index]]) !== others
+        if (fnArray[index] === OPS.constructPath && argsArray[index][0] !== OPS.endPath) return whole(shapes[counted.shapes[index]]) !== others
+        return others || !PAINT.has(fnArray[index])
       }
+    }
+    const scans = new Map<number, ReturnType<typeof readScan>>()
+    let reading = false
+    const scanOf = (number: number) => {
+      if (!scans.has(number)) { const found = readScan(file, number); scans.set(number, found); found.catch(() => scans.delete(number)) }
+      return scans.get(number)!
     }
     const this_: OpenPdf = {
       id: task.docId, sizes, fields,
@@ -109,15 +129,24 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
       pictures: picturesOf,
       isScan: async number => !read.has(number) && (await this_.blocks(number)).length <= 3 && await looksScanned(number),
       async readScan(number) {
-        const own = await this_.blocks(number), found = scanBlocks(await readScan(file, number), sizes[number - 1])
+        const own = await this_.blocks(number), found = scanBlocks(await scanOf(number), sizes[number - 1])
         read.add(number)
         // Words that the PDF has as words are not taken from the picture as well.
         pages.set(number, Promise.resolve([...own, ...found.filter(({ area }) => !own.some(({ area: other }) => other.x < area.x + area.width && other.x + other.width > area.x && other.y < area.y + area.height && other.y + other.height > area.y))]))
       },
+      readAhead(number) {
+        if (reading || closed) return
+        reading = true
+        scanOf(number).catch(() => {}).finally(() => { reading = false })
+      },
       async images(number) {
         if (read.has(number) || await this_.isScan(number)) return []  // The page itself.
         const all = (await picturesOf(number)).filter(({ order, left, right, top, bottom }) => order !== undefined && right - left > 6 && bottom - top > 6 && right > 2 && bottom > 2 && left < sizes[number - 1].width - 2 && top < sizes[number - 1].height - 2).map(areaOf)
-        return all.filter((area, at) => !all.slice(0, at).some(other => samePlace(area, other))).sort((a, b) => b.width * b.height - a.width * a.height)
+        return [...all.filter((area, at) => !all.slice(0, at).some(other => samePlace(area, other))), ...drawings(await this_.blocks(number), await picturesOf(number), sizes[number - 1])].sort((a, b) => b.width * b.height - a.width * a.height)
+      },
+      async notes(number) {
+        const page = await pdf.getPage(number)
+        return (await page.getAnnotations()).flatMap(({ subtype, id, rect, contentsObj, color, inReplyTo }): Note[] => subtype !== 'Text' || inReplyTo ? [] : [{ source: boxOf(rect, page.getViewport({ scale: 1 }).transform), name: id, was: contentsObj?.str ?? '', color: color ? `#${[...color as ArrayLike<number> & Iterable<number>].map(part => part.toString(16).padStart(2, '0')).join('')}` : '#ffe45c' }])
       },
       async imageAt(number, area) {
         const page = await pdf.getPage(number), scale = Math.min(3, 1600 / Math.max(area.width, area.height)), canvas = document.createElement('canvas')
@@ -126,6 +155,7 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
         return canvas.toDataURL()
       },
       async render(number, width, signal, hidden = { images: [], fields: [] }) {
+        if (hidden.images.length || hidden.fields.length) await this_.blocks(number)  // Finds what is where.
         const page = await pdf.getPage(number)
         const size = sizes[number - 1]
         const viewport = page.getViewport({ scale: Math.min(width / size.width, width * 4 / 3 / size.height) })
@@ -133,7 +163,7 @@ export async function openPdf(file: File | Blob): Promise<OpenPdf> {
         canvas.width = Math.ceil(viewport.width)
         canvas.height = Math.ceil(viewport.height)
         signal.throwIfAborted()
-        const drawing = page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport, ...((hidden.images.length || hidden.fields.length) && { operationsFilter: await filter(number, hidden, true) }) })
+        const drawing = page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport, ...(hidden.clear && { background: 'rgba(0,0,0,0)' }), ...((hidden.images.length || hidden.fields.length) && { operationsFilter: await filter(number, hidden, true) }) })
         const stop = () => drawing.cancel()
         signal.addEventListener('abort', stop)
         await drawing.promise.finally(() => signal.removeEventListener('abort', stop))
@@ -161,8 +191,12 @@ function boxOf(rect: number[], [a, b, c, d, e, f]: number[]): Area {
 }
 export const samePlace = (a: Area, b: Area) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height)) < .5
 
-function fontStyle(name: string, family?: string): { font: Font; bold: boolean; italic: boolean } {
+/** Fonts of many PDFs that this computer may have too. The backend knows their files (backend/app/features/edit_pdf/fonts.py). */
+const FACES: [RegExp, string][] = [[/^calibri/i, 'calibri'], [/^cambria(?!math)/i, 'cambria'], [/^georgia/i, 'georgia'], [/^verdana/i, 'verdana'], [/^tahoma/i, 'tahoma'], [/^trebuchet/i, 'trebuchet'], [/^segoeui(?!symbol|emoji|historic)/i, 'segoe'], [/^candara/i, 'candara'], [/^constantia/i, 'constantia'], [/^corbel/i, 'corbel'], [/^garamond/i, 'garamond'], [/^bookmanoldstyle/i, 'bookman']]
+function fontStyle(name: string, family?: string): { face?: string; font: Font; bold: boolean; italic: boolean } {
+  const plain = name.replace(/^[A-Z]{6}\+/, '').replace(/[\s_]/g, '')
   return {
+    face: /light|semi|condensed|narrow|black/i.test(plain) ? undefined : FACES.find(([known]) => known.test(plain))?.[1],
     font: /cour|mono|consol/i.test(name) || family === 'monospace' ? 'courier' : family === 'serif' || /times|georgia|garamond|cambria|palat|book|arabic/i.test(name) ? 'times' : 'helvetica',
     bold: /bold|black|heavy|demi/i.test(name), italic: /ital|obli/i.test(name),
   }

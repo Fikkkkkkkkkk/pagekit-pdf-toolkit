@@ -92,11 +92,14 @@ class _Editor:
         self.writer, self.fonts, self.pushes, self.marks = writer, {}, pushes, marks
         self.boxes = [(box, math.cos(math.radians(box["angle"])), math.sin(math.radians(box["angle"]))) for box in boxes]
         self.found = [False] * len(boxes)
+        self.seen: list[tuple] = []  # The pictures passed: their list, name, and place.
         self.samples = {sample: (1.0, None) for sample in samples}  # How near the nearest letter is, and its font.
 
-    def _hit(self, x: float, y: float) -> int | None:
+    def _hit(self, x: float, y: float, along: tuple[float, float] | None = None) -> int | None:
         for index, (box, cosine, sine) in enumerate(self.boxes):
             across, down = x - box["x"] - box["width"] / 2, y - box["y"] - box["height"] / 2
+            if along and abs(along[0] * sine - along[1] * cosine) > 0.2 * math.hypot(*along):
+                continue  # Words that cross these lines, such as a watermark.
             if abs(across * cosine + down * sine) <= box["width"] / 2 + 0.05 and abs(down * cosine - across * sine) <= box["height"] / 2:
                 return index
         return None
@@ -129,13 +132,14 @@ class _Editor:
                 where = _times(state["text"], place)
                 middle, height = width * size * stretch / 2, size * 0.25 + state["rise"]
                 x, y = middle * where[0] + height * where[2] + where[4], middle * where[1] + height * where[3] + where[5]
-                index = self._hit(x, y) if font.known and size else None
+                index = self._hit(x, y, where[:2]) if font.known and size else None
                 for sample, (nearest, _) in self.samples.items():
                     away = math.hypot(x - sample[0], y - sample[1])
                     if away < nearest:
                         self.samples[sample] = away, font
                 if index is None and not (self.drop and self.drop("text", [x], [y])):
-                    shift = self._shift(x, y)
+                    # Slanted words are a watermark behind the whole page.
+                    shift = 0 if 0.1 < abs(where[1]) / (math.hypot(where[0], where[1]) or 1) < 0.99 else self._shift(x, y)
                     if shift != shown[-1][0]:
                         if run:
                             shown[-1][2].append(ByteStringObject(run))
@@ -172,8 +176,36 @@ class _Editor:
         pushes = [push for push in self.pushes if push["left"] - 1 <= min(across) and max(across) <= push["right"] + 1]
         # One that ends past the part that moves belongs to what stays, such as the frame that a page number is cut to.
         ends = any(push["top"] < max(down) < push["bottom"] for push in pushes)
-        # A frame does not stretch to another page.
-        return [push for push in pushes if (ends or min(down) <= push["top"]) and (push["by"] < FAR or min(down) > push["top"])]
+        near = [push for push in pushes if (ends or min(down) <= push["top"]) and push["by"] < FAR]
+        far = [push for push in self.pushes if push["by"] >= FAR and push["left"] <= max(across) and push["right"] >= min(across)]
+        if far and all(push["top"] < min(down) and max(down) < push["bottom"] for push in far):
+            near.append(far[0])  # All of it goes to another page.
+        return near
+
+    def _split(self, whole: list, points: list, place: tuple, paint: bytes) -> list | None:
+        """A frame or line that reaches across the cut to another page, as one for each page."""
+        across, down = ([x * place[at] + y * place[at + 2] + place[at + 4] for x, y in points] or [0] for at in (0, 1))
+        far = [push for push in self.pushes if push["by"] >= FAR and push["left"] <= max(across) and push["right"] >= min(across)]
+        if not far or not all(min(down) <= push["top"] and max(down) < push["bottom"] for push in far) or any(operator in (b"c", b"v", b"y") for _, operator in whole):
+            return None
+        pushes, back, result = [push for push in self._pushes_for(points, place) if push["by"] < FAR], _inverse(place), []
+        cut = far[0]["cut"]
+        ends = [y + sum(push["by"] for push in pushes if push["top"] < y < push["bottom"]) for y in down]
+        if min(ends) > cut - 0.5 or max(ends) < cut + 0.5:
+            return None
+        for lower in (False, True):
+            for operands, operator in whole:
+                moved = []
+                for x, y in self._points(operands, operator):
+                    x, y = _times((1, 0, 0, 1, x, y), place)[4:]
+                    y += sum(push["by"] for push in pushes if push["top"] < y < push["bottom"])
+                    moved.append([FloatObject(f"{value:.4f}") for value in _times((1, 0, 0, 1, x, max(y, cut) + far[0]["by"] if lower else min(y, cut)), back)[4:]])
+                if operator == b"re":
+                    result += [(moved[0], b"m"), *((point, b"l") for point in moved[1:]), ([], b"h")]
+                else:
+                    result.append((sum(moved, []), operator))
+            result.append(([], paint))
+        return result
 
     def _path(self, operands: list, operator: bytes, place: tuple, pushes: list[dict]) -> list | None:
         """A part of a line or frame with the points below moved, or None when it stays."""
@@ -220,6 +252,7 @@ class _Editor:
         operations, pushes, skipped, unpainted = content.operations, None, 0, -1  # The pushes that the line or frame being drawn follows, and up to where it is taken out.
         for at, (operands, operator) in enumerate(operations):
             if at < skipped:
+                pushes = None  # The next shape finds its own.
                 continue
             if operator not in PATH:
                 pushes = None
@@ -292,6 +325,11 @@ class _Editor:
                         continue
                     if gone:
                         unpainted, changed = end, True
+                    split = None if clips or gone or end >= len(operations) or operations[end][1] not in PAINT else self._split(whole, points, place, operations[end][1])
+                    if split:
+                        result += split
+                        skipped, changed = end + 1, True
+                        continue
                 path = self._path(operands, operator, place, pushes)
                 if path:
                     result += path
@@ -302,6 +340,13 @@ class _Editor:
                 continue
             elif operator == b"INLINE IMAGE" or operator == b"Do" and operands[0] in forms:
                 form = forms[operands[0]].get_object() if operator == b"Do" else {"/Subtype": "/Image"}
+                if operator == b"Do" and form.get("/Subtype") == "/Image":
+                    place = _times(state["page"], page)
+                    self.seen.append((forms, operands[0], place))
+                    # An emoji of ours belongs to the words around it.
+                    if operands[0].startswith("/PKEditEmoji") and self._hit(*(sum(side) / 4 for side in self._corners(place))) is not None:
+                        changed = True
+                        continue
                 if form.get("/Subtype") == "/Image" and self.drop and self.drop("picture", *self._corners(_times(state["page"], page))):
                     changed = True
                     continue
@@ -380,9 +425,12 @@ class _Editor:
 START = {"page": IDENTITY, "text": IDENTITY, "font": None, "size": 0.0, "letter": 0.0, "word": 0.0, "rise": 0.0, "leading": 0.0, "stretch": 1.0, "mode": 0, "shift": 0}
 
 
-def in_box(box: dict) -> Callable[[list, list], bool]:
-    """Whether a picture with these corners is the one in this place."""
-    return lambda xs, ys: max(abs(min(xs) - box["x"]), abs(min(ys) - box["y"]), abs(max(xs) - box["x"] - box["width"]), abs(max(ys) - box["y"] - box["height"])) < 0.5
+def in_box(box: dict) -> Callable[[str, list, list], bool]:
+    """Whether something with these corners is the picture in this place, or part of what is there when that is an area the user drew."""
+    if box["all"]:
+        right, bottom = box["x"] + box["width"], box["y"] + box["height"]
+        return lambda kind, xs, ys: bool(xs) and box["x"] <= min(xs) and max(xs) <= right and box["y"] <= min(ys) and max(ys) <= bottom
+    return lambda kind, xs, ys: kind == "picture" and max(abs(min(xs) - box["x"]), abs(min(ys) - box["y"]), abs(max(xs) - box["x"] - box["width"]), abs(max(ys) - box["y"] - box["height"])) < 0.5
 
 
 def copy_part(writer: PdfWriter, page, matrix: tuple, drop: Callable, follows: Callable):
@@ -399,6 +447,13 @@ def copy_part(writer: PdfWriter, page, matrix: tuple, drop: Callable, follows: C
         NameObject("/Resources"): DictionaryObject({name: DictionaryObject(each.get_object()) if isinstance(each.get_object(), DictionaryObject) else each for name, each in resources.items()}),
     })
     return writer._add_object(copy.flate_encode())
+
+
+def find_pictures(writer: PdfWriter, drawing, matrix: tuple) -> list[tuple]:
+    """The pictures of a drawing: the list each is in, its name there, and the matrix that puts it on the page as shown."""
+    editor = _Editor(writer, [], [], [], [])
+    editor.clean(drawing, drawing["/Resources"].get_object(), dict(START), _inverse(matrix))
+    return editor.seen
 
 
 def take_rest(writer: PdfWriter, page, matrix: tuple):
@@ -438,9 +493,9 @@ def move_annotations(writer: PdfWriter, page, pushes: list[dict], matrix: tuple)
     _Editor(writer, [], pushes, [], []).move_links(page, matrix, set())
 
 
-def edit_words(writer: PdfWriter, page, boxes: list[dict], pushes: list[dict], marks: list[dict], links: list[dict], samples: list[tuple], pictures: list[dict], matrix: tuple, unseen: list[dict] = []) -> tuple[bool, dict]:
+def edit_words(writer: PdfWriter, page, boxes: list[dict], pushes: list[dict], marks: list[dict], links: list[dict], samples: list[tuple], pictures: list[dict], matrix: tuple, unseen: list[dict] = [], apart: Callable | None = None) -> tuple[bool, dict]:
     """Take out the pictures and the words in the boxes with the marks drawn for them, put their links in place, and move what the pushes say (measured on the page as shown).
-    Unseen words are taken out where there are any: scans can have a hidden layer of words for searching.
+    What `apart` tells is left out too, to be drawn again on top. Unseen words are taken out where there are any: scans can have a hidden layer of words for searching.
 
     Returns False when some box had no words that could be found, and the font of the letter at each sample.
     """
@@ -448,9 +503,9 @@ def edit_words(writer: PdfWriter, page, boxes: list[dict], pushes: list[dict], m
     if contents is None:
         return not boxes, {}
     editor = _Editor(writer, boxes + unseen, pushes, marks, samples)
-    if pictures:
-        taken = [in_box(box) for box in pictures]
-        editor.drop = lambda kind, xs, ys: kind == "picture" and any(there(xs, ys) for there in taken)
+    if pictures or apart:
+        taken = [*(in_box(box) for box in pictures), *([apart] if apart else [])]
+        editor.drop = lambda kind, xs, ys: any(there(kind, xs, ys) for there in taken)
     data = editor.clean(contents.get_object(), page.get("/Resources", DictionaryObject()).get_object(), dict(START), _inverse(matrix))
     if not all(editor.found[:len(boxes)]):
         return False, {}

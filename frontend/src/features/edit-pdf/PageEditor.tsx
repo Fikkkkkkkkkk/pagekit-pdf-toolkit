@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react'
-import { arrow, bounds, dragHandle, fieldText, fitText, handles, isBox, isDeleted, layout, type Piece, LINE_HEIGHT, look, MARKER, moved, normalAngle, overfull, pageParts, pushed, pushOf, retyped, shiftAt, STRIKE, UNDERLINE, UNDERLINE_WIDTH, untouched, wordsOf, type Handle } from './geometry'
-import { lineColors, samePlace, usePageImage, type OpenPdf } from './preview'
+import { shownNumber } from './calculate'
+import { arrow, bounds, dragHandle, fieldText, fitText, handles, isBox, isDeleted, layout, type Piece, LINE_HEIGHT, look, MARKER, moved, normalAngle, overfull, holds, pageParts, pushed, pushOf, retyped, shiftAt, STRIKE, UNDERLINE, UNDERLINE_WIDTH, untouched, wordsOf, type Handle } from './geometry'
+import { lineColors, samePlace, usePageImage, type Note, type OpenPdf } from './preview'
 import { isTab } from './reading'
 import type { Area, Field, FieldItem, ImageAsset, Item, PageBlock, Point, Style, TextItem, Tool } from './types'
 
@@ -22,7 +23,8 @@ const list = (points: Point[]) => points.map(point => point.join(',')).join(' ')
 const readable = (text: string) => text.replace(/[\ue000-\uf8ff]\s*/g, '')
 export function describe(item: Item): string {
   if (item.type === 'text') return wordsOf(item) ? `Text: ${readable(wordsOf(item)).slice(0, 40)}` : `Deleted words: ${readable(item.replaces?.text ?? '').slice(0, 40)}`
-  if (item.type === 'image' && item.source) return item.gone ? 'Deleted picture' : 'Picture of the PDF'
+  if (item.type === 'image' && item.source) return `${item.gone ? 'Deleted ' : ''}${item.source.all ? 'drawing' : 'picture'}${item.gone ? '' : ' of the PDF'}`.replace(/^./, letter => letter.toUpperCase())
+  if (item.type === 'note' && item.gone) return 'Deleted comment'
   if (item.type === 'note') return item.text ? `Comment: ${item.text.slice(0, 40)}` : 'Comment without words'
   if (item.type === 'field') return `Field: ${item.field.label}`
   return { image: 'Image', rectangle: 'Rectangle', ellipse: 'Ellipse', highlight: 'Highlight', line: 'Line', arrow: 'Arrow', pen: 'Pen drawing' }[item.type]
@@ -52,7 +54,7 @@ function Shape({ item, assets }: { item: Item; assets: ImageAsset[] }) {
       {item.background && wordsOf(item) && <rect x={x} y={y} width={width} height={height} fill={item.background} />}
       <Words item={item} pieces={layout(item).pieces} /></g>
     case 'field': return <Filled item={item} />
-    case 'note': return <path d={NOTE} transform={`translate(${x} ${y})`} fill={item.color} stroke="#333333" strokeLinejoin="round" />
+    case 'note': return item.source ? null : <path d={NOTE} transform={`translate(${x} ${y})`} fill={item.color} stroke="#333333" strokeLinejoin="round" />
     case 'highlight': return <rect x={x} y={y} width={width} height={height} fill={item.color} opacity={opacity} style={{ mixBlendMode: 'multiply' }} />
     case 'ellipse': return <ellipse cx={x + width / 2} cy={y + height / 2} rx={width / 2} ry={height / 2} fill={item.fill ?? 'none'} stroke={item.color ?? 'none'} strokeWidth={item.line} opacity={opacity} />
     default: return <rect x={x} y={y} width={width} height={height} fill={item.fill ?? 'none'} stroke={item.color ?? 'none'} strokeWidth={item.line} opacity={opacity} />
@@ -70,19 +72,28 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
   const view = doc.sizes[page - 1]
   const [scan, setScan] = useState<'' | 'unread' | 'reading' | 'empty' | { error: string }>('')
   const [images, setImages] = useState<Area[]>([])  // Where the PDF's own pictures are.
+  const [notes, setNotes] = useState<Note[]>([])
   const changing = tool === 'change' && !disabled, picking = tool === 'select' || tool === 'change'
   const [live, setLive] = useState<Item | null>(null)  // The item being drawn, moved, or resized; saved once the pointer is lifted.
   const hidden = [...items.filter(item => item.id !== live?.id), ...(live ? [live] : [])].flatMap(item => item.type === 'image' && item.source && !item.copy && !untouched(item) ? [item.source] : []).sort((a, b) => a.y - b.y || a.x - b.x)
+  const behind = [...items.filter(item => item.id !== live?.id), ...(live ? [live] : [])].filter(item => item.type === 'image' && item.behind && !item.gone)
   const filled = items.filter(item => item.type === 'field'), filling = tool === 'fill' && !disabled
-  const { image, near, failed } = usePageImage(holder, doc, page, 1800, false, disabled ? undefined : { images: hidden, fields: filled.map(item => item.field.id) })
+  const { image, near, failed } = usePageImage(holder, doc, page, 1800, false, disabled ? undefined : { images: hidden, fields: [...filled.map(item => item.field.id), ...items.flatMap(item => item.type === 'note' && item.gone && item.name ? [item.name] : [])], clear: behind.length > 0 || undefined })
   useEffect(() => {
     if (!changing || !near) return
     let current = true
     doc.blocks(page).then(found => { if (current) setBlocks(found) }, () => { if (current) setBlocks([]) })
     doc.isScan(page).then(is => { if (current && is) setScan(before => before || 'unread') }, () => {})
     doc.images(page).then(found => { if (current) setImages(found) }, () => {})
+    doc.notes(page).then(found => { if (current) setNotes(found) }, () => {})
     return () => { current = false }
   }, [changing, near, doc, page])
+  // The words of a scan take seconds to read, so that starts once someone stays on its page.
+  useEffect(() => {
+    if (!changing || !inView || scan !== 'unread') return
+    const wait = setTimeout(() => doc.readAhead(page), 600)
+    return () => clearTimeout(wait)
+  }, [changing, inView, scan, doc, page])
   const [draft, setDraft] = useState<TextItem | null>(null)  // The text being typed.
   const fresh = useRef(false)  // Whether the text being typed was a line of the PDF a moment ago.
   const clicked = useRef<Point | null>(null)  // Where the cursor goes in a paragraph that was clicked.
@@ -118,8 +129,11 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
   const placed = draft ? pushed(items, saved ?? undefined, draft).map(item => item.id === draft.id ? draft : item) : live ? pushed(items, items.find(item => item.id === live.id), live).map(item => item.id === live.id ? live : item) : items
   const pushes = placed.flatMap(pushOf)
   const replaced = placed.flatMap(item => item.type === 'text' && item.replaces ? [item.replaces] : [])
-  const free = changing && blocks ? blocks.filter(block => !replaced.some(({ boxes: [box] }) => box.x === block.replaces.boxes[0].x && box.y === block.replaces.boxes[0].y)) : []
-  const freeImages = changing ? images.filter(area => !items.some(item => item.type === 'image' && item.source && !item.copy && samePlace(item.source, area))) : []
+  // What a moved or deleted drawing holds went with it.
+  const drawnAway = placed.flatMap(item => item.type === 'image' && item.source?.all && !item.copy && !untouched(item) ? [item.source] : []), away = (area: Area) => drawnAway.some(source => holds(source, area))
+  const free = changing && blocks ? blocks.filter(block => !away(block.area) && !replaced.some(({ boxes: [box] }) => box.x === block.replaces.boxes[0].x && box.y === block.replaces.boxes[0].y)) : []
+  const freeImages = changing ? images.filter(area => !away(area) && !items.some(item => item.type === 'image' && item.source && !item.copy && (samePlace(item.source, area) || area.all && !untouched(item) && holds(area, item.source))) && !(area.all && replaced.some(({ boxes }) => boxes.some(box => holds(area, box))))) : []
+  const freeNotes = changing ? notes.filter(note => !items.some(item => item.type === 'note' && item.name === note.name)) : []
   const shiftOf = ({ x, y, width, height }: Area) => shiftAt(pushes, x + width / 2, y + height / 2)
   const shown = placed.filter(item => item.id !== draftId)
   if (live && !items.some(item => item.id === live.id)) shown.push(live)
@@ -172,6 +186,7 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
   /** A picture moves with what is below a paragraph when all of it is. */
   const pictureShift = ({ x, y, width }: Area) => shiftAt(pushes, x + width / 2, y + 1)
   function takePicture(area: Area) { typing.current?.blur(); onPicture(page, area, area.y + pictureShift(area)) }
+  function takeNote({ source, name, was, color }: Note) { typing.current?.blur(); const id = newId(); onSave({ id, page, type: 'note', opacity: 1, ...source, y: source.y + pictureShift(source), text: was, color, source, name, was }); onSelect(id) }
   function type(item: TextItem) { onPick(null); onSelect(item.id); setDraft(fitText(item)) }
   function doneTyping(event: FocusEvent) {
     if (!draft) return
@@ -215,11 +230,14 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
       if (line) { event.preventDefault(); clicked.current = [event.clientX, event.clientY]; void change(free[Number(line)]); return }
       const picture = target.closest('[data-picture]')?.getAttribute('data-picture')
       if (picture) { event.preventDefault(); takePicture(freeImages[Number(picture)]); return }
+      const note = target.closest('[data-comment]')?.getAttribute('data-comment')
+      if (note) { event.preventDefault(); takeNote(freeNotes[Number(note)]); return }
       const handle = target.closest('[data-handle]')?.getAttribute('data-handle') as Handle | undefined
       const id = Number(target.closest('[data-item]')?.getAttribute('data-item') ?? 0)
       const item = handle ? selected : items.find(candidate => candidate.id === id)
       if (!item) { onSelect(null); startPan(); return }
       onSelect(item.id)
+      if (item.type === 'note' && item.source) return
       drag.current = { kind: handle ?? 'move', start: at, item }
     }
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -250,7 +268,7 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
   function onItemKey(event: KeyboardEvent, item: Item) {
     if (disabled) return
     const step = ARROWS[event.key], far = event.shiftKey ? 10 : 1
-    if (step && isDeleted(item)) return
+    if (step && (isDeleted(item) || item.type === 'note' && item.source)) return
     if (step) onSave(moved(item, step[0] * far, step[1] * far, view))
     else if (event.key === 'Delete' || event.key === 'Backspace') { onRemove(item.id); holder.current?.focus() }
     else if (event.key === 'Escape') onSelect(null)
@@ -271,6 +289,18 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
     if (item.type === 'text') { onToolDone(); type(item) } else add(finished(item, center))
   }
 
+  /** A drawing that is only selected stays below the paragraphs within it. */
+  const under = (item: Item) => item.type === 'image' && item.source?.all === true && untouched(item)
+  const show = (item: Item) => {
+    if (item.type === 'field') return !filling && <g key={item.id} transform={`translate(0 ${shiftOf(item.field)})`}><Filled item={item} /></g>
+    const [x, y, w, h] = bounds(item)
+    return <g key={item.id} data-item={item.id} className="edit-item" tabIndex={disabled ? -1 : 0} role="button" aria-label={describe(item)} aria-pressed={item.id === selectedId} transform={isBox(item) ? `rotate(${item.angle} ${x + w / 2} ${y + h / 2})` : undefined}
+      onFocus={() => { if (picking && !disabled) onSelect(item.id) }} onKeyDown={event => onItemKey(event, item)}>
+      {!behind.includes(item) && <Shape item={item} assets={assets} />}
+      {/* A larger, unseen target, so that thin lines, small text, and unfilled shapes can be grabbed. */}
+      {isBox(item) ? <rect x={x} y={y} width={w} height={h} fill="transparent" /> : <polyline points={list(item.points.length > 1 ? item.points : [item.points[0], item.points[0]])} fill="none" stroke="transparent" strokeWidth={Math.max(item.line, reach)} strokeLinecap="round" />}
+    </g>
+  }
   const [left, top, width, height] = selected ? bounds(selected) : [0, 0, 0, 0]
   const pad = selected && !isBox(selected) ? selected.line / 2 + 2 : 0
   const cq = (points: number) => `${points / view.width * 100}cqw`
@@ -280,6 +310,7 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
     <svg ref={svg} viewBox={`0 0 ${view.width} ${view.height}`} className={picking || filling ? '' : 'drawing'} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = pan.current = null; setLive(null) }}
       onDoubleClick={() => { if (selected?.type === 'text' && picking && !disabled) type(selected) }}>
       <svg width={view.width} height={view.height}>
+        {behind.map(item => <g key={item.id} transform={isBox(item) ? turned(item) : undefined}><Shape item={item} assets={assets} /></g>)}
         {/* Where the page was pulled apart, frames and backgrounds carry on. */}
         {image && !disabled && pushes.map(({ left, right, top, bottom, by }, index) => { const y = by > 0 ? top : bottom - .5, from = y + shiftAt(pushes.filter((_, other) => other !== index), Math.max(0, left) + 1, y) + (by > 0 ? 0 : by)
           return <svg key={index} x={left} y={from} width={right - left} height={Math.abs(by)} viewBox={`${left} ${y} ${right - left} .5`} preserveAspectRatio="none" style={{ overflow: 'hidden' }}><image href={image.url} width={view.width} height={view.height} preserveAspectRatio="none" /></svg> })}
@@ -291,20 +322,14 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
           </g>
         </g>)}
       </svg>
-      {freeImages.map((area, index) => <rect key={index} data-picture={index} className="edit-line edit-picture" tabIndex={0} role="button" aria-label={`Picture ${index + 1} of the PDF. Select it to move or delete it.`} x={area.x} y={area.y + pictureShift(area)} width={area.width} height={area.height}
+      {freeImages.map((area, index) => <rect key={index} data-picture={index} className="edit-line edit-picture" tabIndex={0} role="button" aria-label={`${area.all ? 'Drawing' : 'Picture'} ${index + 1} of the PDF. Select it to move or delete it.`} x={area.x} y={area.y + pictureShift(area)} width={area.width} height={area.height}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); takePicture(area) } }} />)}
+      {shown.filter(under).map(show)}
       {free.map((block, index) => <g key={index} transform={`translate(0 ${shiftOf(block.replaces.boxes[0])})`}><rect data-line={index} className="edit-line" tabIndex={0} role="button" aria-label={`Change: ${readable(block.replaces.text)}`} x={block.area.x} y={block.area.y} width={block.area.width} height={block.area.height} transform={turned(block.area)}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void change(block) } }} /></g>)}
-      {shown.map(item => {
-        if (item.type === 'field') return !filling && <g key={item.id} transform={`translate(0 ${shiftOf(item.field)})`}><Filled item={item} /></g>
-        const [x, y, w, h] = bounds(item)
-        return <g key={item.id} data-item={item.id} className="edit-item" tabIndex={disabled ? -1 : 0} role="button" aria-label={describe(item)} aria-pressed={item.id === selectedId} transform={isBox(item) ? `rotate(${item.angle} ${x + w / 2} ${y + h / 2})` : undefined}
-          onFocus={() => { if (picking && !disabled) onSelect(item.id) }} onKeyDown={event => onItemKey(event, item)}>
-          <Shape item={item} assets={assets} />
-          {/* A larger, unseen target, so that thin lines, small text, and unfilled shapes can be grabbed. */}
-          {isBox(item) ? <rect x={x} y={y} width={w} height={h} fill="transparent" /> : <polyline points={list(item.points.length > 1 ? item.points : [item.points[0], item.points[0]])} fill="none" stroke="transparent" strokeWidth={Math.max(item.line, reach)} strokeLinecap="round" />}
-        </g>
-      })}
+      {freeNotes.map((note, index) => <rect key={note.name} data-comment={index} className="edit-line edit-picture" tabIndex={0} role="button" aria-label={`Comment of the PDF: ${note.was || 'without words'}`} x={note.source.x} y={note.source.y + pictureShift(note.source)} width={note.source.width} height={note.source.height}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); takeNote(note) } }} />)}
+      {shown.filter(item => !under(item)).map(show)}
       {selected && picking && !disabled && <g className="edit-selection">
         <rect x={left - pad} y={top - pad} width={width + 2 * pad} height={height + 2 * pad} transform={isBox(selected) ? `rotate(${selected.angle} ${left + width / 2} ${top + height / 2})` : undefined} />
         {!isDeleted(selected) && handles(selected, reach * 1.4).map(([handle, point]) => <g key={handle} data-handle={handle} tabIndex={0} role="button" aria-label={`${HANDLE_NAMES[handle]}. Use the arrow keys to change it.`} onKeyDown={event => onHandleKey(event, selected, handle, point)}>
@@ -323,7 +348,7 @@ export function PageEditor({ doc, page, current: inView, items, assets, tool, st
       const words = { className: 'edit-field', 'aria-label': field.label, style: { ...place, fontSize: cq(size), lineHeight: field.lines ? LINE_HEIGHT : undefined, padding: `${field.lines ? cq(2 + field.line) : 0} ${cq(2 + field.line)}`, textAlign: field.align === 'justify' ? undefined : field.align, color: field.color, ...(pieces[0] ? { fontFamily: look(pieces[0].run).fontFamily } : {}) } as const }
       if (typeof value === 'boolean') return <input key={field.id} type={field.kind === 'radio' ? 'radio' : 'checkbox'} className="edit-field" aria-label={field.label} title={field.label} style={place} checked={value} onChange={event => onFill(field, event.target.checked)} onClick={() => { if (field.kind === 'radio' && value) onFill(field, false) }} />
       if (field.kind === 'choice') return <select key={field.id} {...words} value={value} onChange={event => onFill(field, event.target.value)}>{!field.options.some(option => option.value === value) && <option value={value}>{value}</option>}{field.options.map((option, at) => <option key={at} value={option.value}>{option.label}</option>)}</select>
-      return field.lines ? <textarea key={field.id} {...words} value={value} maxLength={field.limit} onChange={event => onFill(field, event.target.value)} /> : <input key={field.id} type="text" {...words} value={value} maxLength={field.limit} onChange={event => onFill(field, event.target.value)} />
+      return field.lines ? <textarea key={field.id} {...words} value={value} maxLength={field.limit} onChange={event => onFill(field, event.target.value)} /> : <input key={field.id} type="text" {...words} value={field.sum ? shownNumber(value, field) : value} readOnly={field.sum !== undefined} title={field.sum && 'Counted from other fields'} maxLength={field.limit} onChange={event => onFill(field, event.target.value)} />
     })}
     {image && !disabled && overfull(placed) && <p className="edit-note edit-full" role="status">This page is full: words run past the room at the bottom.</p>}
     {!image && <p className="edit-note" role="status">{failed ? 'This page could not be shown.' : 'Opening the page…'}</p>}

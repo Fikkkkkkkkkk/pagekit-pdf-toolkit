@@ -343,7 +343,7 @@ class EditPdfTests(unittest.TestCase):
         response = self.post([*(text(line, y=20 + 40 * index, bold=index == 0) for index, line in enumerate(lines)), smile], emoji=[picture(color=(255, 0, 0))])
         self.assertGreater(self.shown(response).getpixel((40, 212))[0], 240)
         self.assertLess(self.shown(response).getpixel((40, 212))[1], 30)
-        self.assertEqual(PdfReader(io.BytesIO(response.data)).pages[0].extract_text().strip().split("\n"), lines)
+        self.assertEqual(PdfReader(io.BytesIO(response.data)).pages[0].extract_text().strip().split("\n"), [*lines, "\U0001f600"])
         self.assertEqual(self.post([smile]).status_code, 400)
 
     def test_moves_deletes_and_copies_a_picture_of_the_pdf(self):
@@ -403,7 +403,7 @@ class EditPdfTests(unittest.TestCase):
 
     def test_continues_on_the_next_page_or_a_new_one(self):
         content = b"BT /F1 12 Tf 20 370 Td (Stays) Tj ET BT /F1 12 Tf 20 60 Td (Leaves) Tj ET BT /F1 9 Tf 150 15 Td (7) Tj ET"
-        flow = {"page": 1, "take": {"left": -9999, "right": 9999, "top": 300, "bottom": 370, "by": 10000}, "from": 10328, "at": 20}
+        flow = {"page": 1, "take": [{"left": -9999, "right": 9999, "top": 300, "bottom": 370, "by": 10000}], "from": 10328, "at": 20}
         room = {"left": -9999, "right": 9999, "top": 10, "bottom": 370, "by": 40}
         for rotation in (0, 90):
             for insert in (False, True):
@@ -446,6 +446,93 @@ class EditPdfTests(unittest.TestCase):
         near((105, 106), (240, 235, 220))
         near((80, 156), (240, 235, 220))
         near((80, 186), (200, 0, 0))
+        # The old words are gone from the picture itself, and from the file.
+        pictures = list(PdfWriter(clone_from=io.BytesIO(self.post([change], pdf.getvalue()).data))._objects)
+        pictures = [each.decode_as_image().convert("L") for each in pictures if isinstance(each, DictionaryObject) and each.get("/Subtype") == "/Image"]
+        self.assertEqual(len(pictures), 1)
+        self.assertGreater(pictures[0].crop((49, 99, 111, 113)).getextrema()[0], 200)
+
+    def test_words_follow_the_direction_of_their_line(self):
+        self.assertEqual([run for run, _ in fonts._runs("(\u05d0\u05d1) ab", False)], ["(", "\u05d0\u05d1", ") ab"])
+        self.assertEqual([run for run, _ in fonts._runs("\u05d0 (\u05d1) ab", False)][0], "\u05d0 (\u05d1)")
+
+    def test_a_watermark_across_changed_words_stays_whole(self):
+        page = source_pdf(content=b"BT /F1 12 Tf 50 300 Td (Old words here) Tj ET BT /F1 40 Tf 0.7 0.7 -0.7 0.7 60 260 Tm (DRAFT) Tj ET")
+        words = pdfium.PdfDocument(self.post([text(text="New", x=50, y=80, size=12, replaces={"x": 48, "y": 86, "width": 100, "height": 16, "angle": 0})], page).data)[0].get_textpage().get_text_range()
+        self.assertEqual(sorted("".join(words.split())), sorted("DRAFTNew"))
+
+    def test_puts_a_picture_behind_the_words(self):
+        blue = {"type": "image", "page": 1, "image": 0, "x": 20, "y": 80, "width": 100, "height": 40, "angle": 0, "opacity": 1}
+        page = source_pdf(content=b"1 0 0 rg 40 290 20 20 re f")
+        self.assertEqual(self.shown(self.post([blue], page, [picture()])).getpixel((50, 100)), (0, 0, 255))
+        image = self.shown(self.post([{**blue, "behind": True}], page, [picture()]))
+        self.assertEqual([image.getpixel(at) for at in ((50, 100), (90, 100))], [(255, 0, 0), (0, 0, 255)])
+
+    def test_moves_a_drawing_with_its_words(self):
+        page = source_pdf(content=b"1 0 0 rg 40 290 20 20 re f 0 1 0 rg 60 290 20 10 re f BT 0 g /F1 8 Tf 42 280 Td (Label) Tj ET 0 0 1 rg 200 290 20 20 re f BT /F1 12 Tf 40 200 Td (Stays) Tj ET")
+        area = {"x": 39, "y": 89, "width": 42, "height": 34, "all": True}
+        item = {"type": "image", "page": 1, "image": -1, "source": area, **{**area, "x": 139, "y": 289}, "angle": 0, "opacity": 1}
+        for gone in (False, True):
+            response = self.post([{**item, "gone": gone}], page)
+            image, white = self.shown(response), (255, 255, 255)
+            self.assertEqual([image.getpixel(at) for at in ((50, 100), (150, 300), (170, 305), (210, 100))], [white, white if gone else (255, 0, 0), white if gone else (0, 255, 0), (0, 0, 255)])
+            words = pdfium.PdfDocument(response.data)[0].get_textpage().get_text_range()
+            self.assertEqual(("Label" in words, "Stays" in words), (not gone, True))
+
+    def test_changes_and_deletes_a_comment_of_the_pdf(self):
+        note = {"type": "note", "page": 1, "x": 50, "y": 60, "width": 20, "height": 20, "angle": 0, "opacity": 1, "color": "#ffe45c", "text": "First"}
+        for rotation in (0, 90):
+            writer = PdfWriter(clone_from=io.BytesIO(self.post([note, {**note, "y": 200, "text": "Other"}], source_pdf(rotation)).data))
+            first = writer.pages[0]["/Annots"][0]
+            answer = writer._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Text"), NameObject("/IRT"): first, NameObject("/Contents"): TextStringObject("Answer"), NameObject("/Rect"): ArrayObject(map(FloatObject, (0, 0, 5, 5)))}))
+            writer.pages[0]["/Annots"].append(answer)
+            pdf = io.BytesIO()
+            writer.write(pdf)
+            words = lambda response: [each.get_object()["/Contents"] for each in PdfReader(io.BytesIO(response.data)).pages[0]["/Annots"]]
+            change = {**note, "source": {"x": 50, "y": 60, "width": 20, "height": 20}}
+            self.assertEqual(words(self.post([{**change, "text": "Second"}], pdf.getvalue())), ["Second", "Other", "Answer"])
+            if not rotation:  # PDF.js makes comments without a drawing 22 points large.
+                self.assertEqual(words(self.post([{**change, "text": "Third", "source": {"x": 50, "y": 60, "width": 22, "height": 22}}], pdf.getvalue()))[0], "Third")
+            deleted = self.post([{**change, "gone": True}], pdf.getvalue())
+            self.assertEqual(words(deleted), ["Other"])
+            self.assertNotIn(b"Answer", deleted.data)
+            self.assertIn("could not be found", self.post([{**change, "gone": True, "source": {**change["source"], "x": 90}}], pdf.getvalue()).json["error"])
+
+    def test_continues_one_column_and_cuts_a_frame_in_two(self):
+        # The left column goes on; the right one stays. The frame around the left one is drawn on both pages.
+        page = source_pdf(content=b"0.5 g 15 50 100 330 re f 200 100 50 50 re f 0 g BT /F1 12 Tf 20 60 Td (Left) Tj 130 0 Td (Right) Tj ET BT /F1 9 Tf 150 15 Td (7) Tj ET")
+        flow = {"page": 1, "insert": True, "take": [{"left": 18, "right": 110, "top": 325, "bottom": 370, "by": 10000}], "from": 10328, "at": 20}
+        response = self.client.post("/api/edit-pdf", data={"file": (io.BytesIO(page), "a.pdf"), "edits": json.dumps([text(text="More", y=10340)]), "flow": json.dumps(flow)}, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 200, response.json if response.is_json else "")
+        document = pdfium.PdfDocument(response.data)
+        self.assertEqual([sorted(document[at].get_textpage().get_text_range().split()) for at in (0, 1)], [["7", "Right"], ["Left", "More"]])
+        first, second = (document[at].render().to_pil().convert("L") for at in (0, 1))
+        self.assertEqual([first.getpixel((100, y)) for y in (30, 320, 340)], [128, 128, 255])
+        self.assertEqual([first.getpixel((225, y)) for y in (240, 275, 310)], [255, 128, 255])  # The next shape stays.
+        self.assertEqual([second.getpixel((100, y)) for y in (15, 25, 38, 60)], [255, 128, 128, 255])
+
+    def test_a_new_page_gets_the_header_and_footer(self):
+        page = source_pdf(content=b"BT /F1 9 Tf 20 385 Td (Header) Tj ET BT /F1 12 Tf 20 300 Td (Body) Tj ET BT /F1 9 Tf 150 12 Td (Page 7) Tj ET")
+        flow = {"page": 1, "insert": True, "take": [{"left": -9999, "right": 9999, "top": 60, "bottom": 370, "by": 10000}], "from": 10060, "at": 30, "keep": {"top": 25, "bottom": 370}}
+        send = lambda flow: self.client.post("/api/edit-pdf", data={"file": (io.BytesIO(page), "a.pdf"), "edits": json.dumps([rectangle()]), "flow": json.dumps(flow)}, content_type="multipart/form-data")
+        pages = [each.get_textpage().get_text_range().split() for each in list(pdfium.PdfDocument(send(flow).data))[:2]]
+        self.assertEqual([sorted(each) for each in pages], [["7", "Header", "Page"], ["7", "Body", "Header", "Page"]])
+        self.assertEqual(send({**flow, "keep": {"top": "x"}}).status_code, 400)
+
+    def test_a_page_number_stays_on_top_when_the_page_is_too_full(self):
+        page = source_pdf(content=b"BT /F1 12 Tf 20 370 Td (Old) Tj ET 0.8 g 20 60 200 60 re f 0 g BT /F1 9 Tf 150 15 Td (7) Tj ET")
+        push = {"left": -9999, "right": 9999, "top": 40, "bottom": 370, "filled": 340, "by": 50}
+        image = self.shown(self.post([text(text="New", x=20, y=15, size=12, replaces={"x": 18, "y": 18, "width": 40, "height": 16, "angle": 0}, push=push)], page)).convert("L")
+        self.assertLess(image.crop((148, 376, 158, 387)).getextrema()[0], 100)
+
+    def test_uses_the_whole_font_when_this_computer_has_it(self):
+        if fonts.load("calibri.ttf") is None:
+            self.skipTest("needs Calibri")
+        change = text(text="Hello")
+        change["pieces"][0]["face"] = "calibri"
+        self.assertEqual([str(each.get_object()["/BaseFont"]) for each in PdfReader(io.BytesIO(self.post([change]).data)).pages[0]["/Resources"]["/Font"].values() if "PKEDIT" in str(each.get_object()["/BaseFont"])], ["/PKEDIT+Calibri"])
+        change["pieces"][0]["face"] = "../secret"
+        self.assertEqual(self.post([change]).status_code, 400)
 
     def test_reads_a_scan_in_place(self):
         send = lambda pdf, page="1": self.client.post("/api/edit-pdf/scan", data={"file": (io.BytesIO(pdf), "a.pdf"), "page": page}, content_type="multipart/form-data")

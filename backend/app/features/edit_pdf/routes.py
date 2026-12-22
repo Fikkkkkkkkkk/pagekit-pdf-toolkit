@@ -37,7 +37,7 @@ def edit_pdf():
     if len(images) > MAX_IMAGES:
         return jsonify(error=f"Add no more than {MAX_IMAGES} different images."), 400
     if len(emoji) > MAX_EMOJI:
-        return jsonify(error=f"Add no more than {MAX_EMOJI} different emoji."), 400
+        return jsonify(error=f"Add no more than {MAX_EMOJI} different emoji and words in scripts such as Hindi or Thai."), 400
     try:
         with request_directory() as directory:
             pdf_path = directory / "source.pdf"

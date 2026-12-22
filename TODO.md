@@ -13,7 +13,7 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ### Features
 - [ ] Edit PDF: try drawing and dragging with a finger on a real phone or tablet. Tested so far with a mouse, the keyboard, and a phone-sized window.
-- [ ] Edit PDF, later: Hindi, Thai, and other scripts, changing comments already in a PDF, and moving words to the next page in columns and tables.
+- [ ] Edit PDF: check edited files in Adobe Acrobat. Tested so far with Chrome's viewer engine (PDFium) and Firefox's (PDF.js).
 - [ ] Re-enable Scan to PDF: map `#scan-to-pdf` in `frontend/src/app/App.tsx`, set `available: true` in the catalog, add it back to the catalog intro text, update the FEATURES.md and DESIGN.md availability notes, and test it on a real phone camera first.
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
 
@@ -33,6 +33,8 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ## Done
 
+- [x] 2026-12-23: Edit PDF: header and footer on new pages, page numbers and table of contents, form totals, and scans read ahead (at the user's request).
+- [x] 2026-12-23: Edit PDF: comments and drawings of the PDF, pictures behind the words, next page for columns, tables, and scans, words painted out of scans, missing letters in the same font, and Hindi, Thai, and similar scripts (at the user's request).
 - [x] 2026-12-23: Edit PDF: pictures of the PDF, words in scans, moving words to the next page, form filling, comments, and Chinese, Japanese, Korean, signs, and emoji (at the user's request).
 - [x] 2026-12-23: Edit PDF: page numbers stay visible, the next column stays whole, PDFs with a permission password are refused at the start, and bullets and list numbers belong to their paragraph (at the user's request).
 - [x] 2026-12-23: Edit PDF: fixed the problems found by testing 21 PDFs. Underlines, markers, and links follow their words, paragraphs are grouped better, spacing is kept, Arabic can be edited twice, selected words can be styled, gaps can be closed, and leaving asks first (at the user's request).

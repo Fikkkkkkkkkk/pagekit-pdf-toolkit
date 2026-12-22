@@ -12,11 +12,13 @@ MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_EDITS_BYTES = 8 * 1024 * 1024
 MAX_IMAGES = 20
-MAX_EMOJI = 100
+MAX_EMOJI = 400
+FACES = ("calibri", "cambria", "georgia", "verdana", "tahoma", "trebuchet", "segoe", "candara", "constantia", "corbel", "garamond", "bookman")  # Common fonts of other PDFs. Their files are named in fonts.py.
 MAX_ITEMS = 500
 MAX_POINTS = 100_000
 MAX_TEXT = 10_000
 MAX_LINES = 500
+FAR = 10_000  # How far down the page something is put that goes to another page, as in the page editor's geometry.ts.
 LIMIT = 20_000  # Points; larger than any page a PDF viewer opens.
 CHUNK_SIZE = 1024 * 1024
 BOXES = ("text", "image", "rectangle", "ellipse", "highlight", "note")
@@ -107,8 +109,10 @@ def _piece(value: dict, emoji_count: int) -> dict:
         raise EditValidationError("A text has a character that cannot be added.")
     if value.get("font") not in ("helvetica", "times", "courier"):
         raise EditValidationError("Choose Helvetica, Times, or Courier.")
-    piece = {"text": text.replace("\xa0", " "), "font": value["font"], "bold": value.get("bold") is True, "italic": value.get("italic") is True, "color": _color(value, "color"), "own": None, "emoji": emoji,
-             "underline": value.get("underline") is True, "strike": value.get("strike") is True, "marker": _color(value, "marker", optional=True), "rightToLeft": value.get("rightToLeft") is True,
+    if value.get("face") is not None and value["face"] not in FACES:
+        raise EditValidationError("The edits are malformed. Try again.")
+    piece = {"text": text.replace("\xa0", " "), "font": value["font"], "face": value.get("face"), "bold": value.get("bold") is True, "italic": value.get("italic") is True, "color": _color(value, "color"), "own": None, "emoji": emoji,
+             "underline": value.get("underline") is True, "strike": value.get("strike") is True, "marker": _color(value, "marker", optional=True), "rightToLeft": value["rightToLeft"] is True if "rightToLeft" in value else None,
              "x": _number(value, "x", -LIMIT, LIMIT), "y": _number(value, "y", -LIMIT, LIMIT), "width": _number(value, "width", 0, LIMIT), "size": _number(value, "size", 0.1, 600), "spacing": _number({"spacing": 0, **value}, "spacing", -1, 10)}
     if own is not None:  # Codes of letters in a font of the PDF itself, which is the font of the letter at this place.
         at, codes = (own.get("at"), own.get("codes")) if isinstance(own, dict) else (None, None)
@@ -131,9 +135,17 @@ def _field(value: dict, page: int, page_count: int, emoji_count: int) -> dict:
 
 
 def _push(value) -> dict:
+    """How far a part of the page moves down. `filled` is where its content ends, when known."""
     if not isinstance(value, dict):
         raise EditValidationError("The edits are malformed. Try again.")
-    return {field: _number(value, field, -LIMIT, LIMIT) for field in ("left", "right", "top", "bottom", "by")}
+    return {field: _number(value, field, -LIMIT, LIMIT) for field in ("left", "right", "top", "bottom", "by", *(["filled"] if "filled" in value else []))}
+
+
+def _source(value) -> dict:
+    area = _area(value)
+    if min(area["width"], area["height"]) < 0.1:
+        raise EditValidationError("The edits are malformed. Try again.")
+    return {**area, "all": value.get("all") is True}
 
 
 def parse_flow(raw: str, page_count: int) -> dict | None:
@@ -148,7 +160,16 @@ def parse_flow(raw: str, page_count: int) -> dict | None:
         raise EditValidationError("The edits are malformed. Try again.")
     if not value["insert"] and value["page"] == page_count:
         raise EditValidationError("There is no next page. Use a new page.")
-    return {"page": value["page"], "insert": value["insert"], "take": _push(value.get("take")), "from": _number(value, "from", 0, LIMIT), "at": _number(value, "at", 0, LIMIT), "room": None if value["insert"] else _push(value.get("room"))}
+    take = value.get("take")
+    if not isinstance(take, list) or not 1 <= len(take) <= 50:
+        raise EditValidationError("The edits are malformed. Try again.")
+    cut = _number(value, "from", FAR, LIMIT) - FAR
+    keep = value.get("keep")
+    if keep is not None:
+        if not isinstance(keep, dict):
+            raise EditValidationError("The edits are malformed. Try again.")
+        keep = _number(keep, "top", 0, LIMIT), _number(keep, "bottom", 0, LIMIT)
+    return {"keep": keep, "page": value["page"], "insert": value["insert"], "take": [{**_push(each), "by": FAR, "cut": cut} for each in take], "paper": _color(value, "paper", optional=True), "from": _number(value, "from", 0, LIMIT), "at": _number(value, "at", 0, LIMIT), "room": None if value["insert"] else _push(value.get("room"))}
 
 
 def parse_edits(raw: str, page_count: int, image_count: int, emoji_count: int) -> dict[int, list[dict]]:
@@ -202,9 +223,7 @@ def parse_edits(raw: str, page_count: int, image_count: int, emoji_count: int) -
             item.update(pieces=[_piece(piece, emoji_count) for piece in pieces if piece["text"].strip()], size=_number(value, "size", 1, 300),
                         background=_color(value, "background", optional=True))
         elif kind == "image" and value.get("source") is not None:  # A picture of the PDF itself, moved or deleted. A copy leaves the first one where it is.
-            item.update(source=_area(value["source"]), gone=value.get("gone") is True, copy=value.get("copy") is True)
-            if min(item["source"]["width"], item["source"]["height"]) < 0.1:
-                raise EditValidationError("The edits are malformed. Try again.")
+            item.update(source=_source(value["source"]), gone=value.get("gone") is True, copy=value.get("copy") is True)
         elif kind == "image":
             index = value.get("image")
             if type(index) is not int or not 0 <= index < image_count:
@@ -212,9 +231,11 @@ def parse_edits(raw: str, page_count: int, image_count: int, emoji_count: int) -
             item["image"] = index
         elif kind == "note":
             words = value.get("text")
-            if not isinstance(words, str) or not words.strip() or len(words) > MAX_TEXT:
+            if not isinstance(words, str) or not words.strip() and value.get("gone") is not True or len(words) > MAX_TEXT:
                 raise EditValidationError(f"Type between 1 and {MAX_TEXT:,} characters in each comment.")
-            item.update(text=words, color=_color(value, "color"))
+            item.update(text=words, color=_color(value, "color"), gone=value.get("gone") is True)
+            if value.get("source") is not None:  # A comment that the PDF already has.
+                item["at"] = _source(value["source"])
         elif kind == "highlight":
             item["color"] = _color(value, "color")
         else:
@@ -223,5 +244,6 @@ def parse_edits(raw: str, page_count: int, image_count: int, emoji_count: int) -
             item["line"] = _number(value, "line", 0.25, 60)
             if item["color"] is None and item["fill"] is None:
                 raise EditValidationError("Give each shape a line or fill color.")
+        item["behind"] = kind == "image" and value.get("behind") is True
         pages.setdefault(page, []).append(item)
     return pages
