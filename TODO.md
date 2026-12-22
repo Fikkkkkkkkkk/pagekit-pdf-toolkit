@@ -17,6 +17,11 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 - [ ] Re-enable Scan to PDF: map `#scan-to-pdf` in `frontend/src/app/App.tsx`, set `available: true` in the catalog, add it back to the catalog intro text, update the FEATURES.md and DESIGN.md availability notes, and test it on a real phone camera first.
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
 
+### Word to PDF
+- [ ] Compare with iLovePDF's Word to PDF (needs a PDF made by the user on iLovePDF).
+- [ ] Try more real student files, above all with Arabic: text without a named Arabic font gets another font than in Word.
+- [ ] Files with hundreds of floating text boxes take half a minute or more. Try ONLYOFFICE's converter if such files are common.
+
 ### PDF to Word fidelity
 - [ ] Test real papers, forms, invoices, and phone or scanner scans. Extra layouts and scans so far were made for the test.
 - [ ] Scans: single Arabic letters and vowelled Arabic stay pictures, small notes crowded around a chart can be misread, and a short word read wrongly but confidently is not caught.
@@ -30,9 +35,12 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ### Deployment (when needed)
 - [ ] Choose a hosting target. HTTPS is required, and progress state needs a single worker or a shared store.
+- [ ] Install LibreOffice, Tesseract, and fonts on the server: Carlito and Caladea (same widths as Calibri and Cambria), Liberation, and an Arabic font. Choose a plan with enough memory for two LibreOffice conversions at once and one waiting (about 250 MB or more each), and run LibreOffice without access to the internal network.
 
 ## Done
 
+- [x] 2026-12-23: Word to PDF: LibreOffice opens when the page is visited and closes when idle (at the user's request).
+- [x] 2026-12-23: Word to PDF with LibreOffice on the server (at the user's request).
 - [x] 2026-12-23: Edit PDF: header and footer on new pages, page numbers and table of contents, form totals, and scans read ahead (at the user's request).
 - [x] 2026-12-23: Edit PDF: comments and drawings of the PDF, pictures behind the words, next page for columns, tables, and scans, words painted out of scans, missing letters in the same font, and Hindi, Thai, and similar scripts (at the user's request).
 - [x] 2026-12-23: Edit PDF: pictures of the PDF, words in scans, moving words to the next page, form filling, comments, and Chinese, Japanese, Korean, signs, and emoji (at the user's request).

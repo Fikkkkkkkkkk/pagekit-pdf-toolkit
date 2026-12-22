@@ -33,6 +33,8 @@ from .features.unlock_pdf.routes import unlock_pdf_blueprint
 from .features.unlock_pdf.storage import cleanup_stale_requests as cleanup_stale_unlock_requests
 from .features.watermark_pdf.routes import watermark_pdf_blueprint
 from .features.watermark_pdf.storage import cleanup_stale_requests as cleanup_stale_watermark_requests
+from .features.word_to_pdf.routes import word_to_pdf_blueprint
+from .features.word_to_pdf.storage import cleanup_stale_requests as cleanup_stale_word_to_pdf_requests
 
 
 def create_app() -> Flask:
@@ -52,6 +54,7 @@ def create_app() -> Flask:
     cleanup_stale_split_requests()
     cleanup_stale_unlock_requests()
     cleanup_stale_watermark_requests()
+    cleanup_stale_word_to_pdf_requests()
     app.register_blueprint(add_page_numbers_blueprint)
     app.register_blueprint(compress_pdf_blueprint)
     app.register_blueprint(crop_pdf_blueprint)
@@ -67,6 +70,7 @@ def create_app() -> Flask:
     app.register_blueprint(split_pdf_blueprint)
     app.register_blueprint(unlock_pdf_blueprint)
     app.register_blueprint(watermark_pdf_blueprint)
+    app.register_blueprint(word_to_pdf_blueprint)
     app.register_blueprint(progress_blueprint)
 
     @app.errorhandler(ProgressCancelled)
@@ -89,6 +93,7 @@ def create_app() -> Flask:
         cleanup_stale_split_requests()
         cleanup_stale_unlock_requests()
         cleanup_stale_watermark_requests()
+        cleanup_stale_word_to_pdf_requests()
 
     @app.get("/api/health")
     def health():
@@ -120,6 +125,8 @@ def create_app() -> Flask:
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/watermark-pdf":
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
+        if request.path == "/api/word-to-pdf":
+            return jsonify(error="The Word file is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/organize-pages":
             return jsonify(error="The upload is too large. Choose PDFs up to 25 MB each."), 413
         if request.path == "/api/split-pdf":
