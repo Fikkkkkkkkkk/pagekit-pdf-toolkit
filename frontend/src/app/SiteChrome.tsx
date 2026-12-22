@@ -8,6 +8,14 @@ const availableGroups = categories.map(category => ({
 
 export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
+
+  const toggleTheme = () => {
+    const theme = dark ? 'light' : 'dark'
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('pagekit-theme', theme) } catch { /* Private browsing: the choice lasts for this page only. */ }
+    setDark(!dark)
+  }
   const menuButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -25,6 +33,7 @@ export function SiteHeader() {
   return <header className="site-header">
     <div className="container header-inner">
       <a className="brand" href="#catalog" aria-label="PageKit: browse available tools" onClick={() => setMenuOpen(false)}><span className="brand-mark" aria-hidden="true"><span /></span><span>pagekit<span className="brand-dot">.</span></span></a>
+      <button className="theme-toggle" type="button" aria-label="Dark mode" aria-pressed={dark} title={dark ? 'Switch to light mode' : 'Switch to dark mode'} onClick={toggleTheme}><span aria-hidden="true">{dark ? '☀' : '☾'}</span></button>
       <button ref={menuButton} className="header-menu-button" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="site-main-nav" onClick={() => setMenuOpen(open => !open)}><span className="header-menu-icon" aria-hidden="true"><span /><span /><span /></span></button>
       <nav id="site-main-nav" className={menuOpen ? 'header-nav-open' : ''} aria-label="Main navigation"><a className="header-nav-primary" href="#catalog" onClick={() => setMenuOpen(false)}>Browse tools</a><a className="header-nav-secondary" href="#about" onClick={() => setMenuOpen(false)}>About PageKit</a></nav>
     </div>

@@ -39,14 +39,8 @@ The health check is at `http://127.0.0.1:5000/api/health` and returns `{"status"
 
 ## Checks
 
-Run `npm run build` in `frontend/` to type-check and build the frontend. After installing the backend requirements, run the per-feature backend tests from `backend/`:
+Run `npm run build` in `frontend/` to type-check and build the frontend. After installing the backend requirements, run all backend tests from `backend/`:
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests
-```
-
-The Sign PDF endpoint tests live in the root `tests/` folder. Run them from the repository root:
-
-```powershell
-backend\.venv\Scripts\python -m unittest discover -s tests
 ```

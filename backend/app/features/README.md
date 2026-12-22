@@ -1,6 +1,6 @@
 # Tool features
 
-Each implemented PDF tool has its own package here. All fourteen active-release tools are implemented: `add_page_numbers`, `compress_pdf`, `crop_pdf`, `jpg_to_pdf`, `merge_pdf`, `organize_pages`, `pdf_to_jpg`, `pdf_to_word`, `protect_pdf`, `rotate_pdf`, `sign_pdf`, `split_pdf`, `unlock_pdf`, and `watermark_pdf`.
+Each implemented PDF tool has its own package here. Fourteen packages serve the fourteen available tools. The hidden Scan to PDF tool reuses `jpg_to_pdf`. The packages are `add_page_numbers`, `compress_pdf`, `crop_pdf`, `jpg_to_pdf`, `merge_pdf`, `organize_pages`, `pdf_to_jpg`, `pdf_to_word`, `protect_pdf`, `rotate_pdf`, `sign_pdf`, `split_pdf`, `unlock_pdf`, and `watermark_pdf`.
 
 A package usually contains:
 

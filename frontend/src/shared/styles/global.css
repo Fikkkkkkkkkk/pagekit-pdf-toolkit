@@ -18,3 +18,6 @@
 @media(max-width:390px){.hero-art{margin-left:-25px}.tool-badge{font-size:9px}.tool-card h3{font-size:15px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 .tool-card--available{border-color:#d5d1fa;box-shadow:0 7px 22px #625bdf14}.tool-card__link{align-self:flex-start;color:#625bdc;font-size:12px;font-weight:800}.tool-card__link:hover{text-decoration:underline}
+html[data-theme=dark]{filter:invert(1) hue-rotate(180deg)}html[data-theme=dark] :is(img,canvas,video,iframe,embed,object){filter:invert(1) hue-rotate(180deg)}
+.theme-toggle{order:1;display:grid;place-items:center;flex:none;width:44px;height:44px;border:1px solid #dddff0;border-radius:10px;background:#f7f6ff;color:#554ed2;font-size:20px;line-height:1}.theme-toggle:hover{border-color:#ada6ee;background:#eeecff}
+@media(max-width:700px){.theme-toggle{order:0;margin-left:auto}}

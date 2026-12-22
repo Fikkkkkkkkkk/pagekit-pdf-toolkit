@@ -6,6 +6,10 @@
     <meta name="theme-color" content="#f7f8fc" />
     <meta name="description" content="PageKit is a student-focused PDF toolkit in development. Explore the tools planned for its first release and beyond." />
     <title>PageKit — your PDF study space</title>
+    <script>
+      // Set the saved or system theme before the first paint, so the page never flashes light.
+      try { document.documentElement.dataset.theme = localStorage.getItem('pagekit-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') } catch { document.documentElement.dataset.theme = 'light' }
+    </script>
   </head>
   <body>
     <div id="root"></div>

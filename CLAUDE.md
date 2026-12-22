@@ -15,13 +15,10 @@ npx tsc -p tsconfig.app.json --noEmit   # type-check without writing dist/
 
 # Backend (from backend/)
 .\.venv\Scripts\python -m flask --app app run --debug
-.\.venv\Scripts\python -m unittest discover -s tests      # per-feature tests
-
-# Sign PDF tests live in the root tests/ folder (from the repo root)
-backend\.venv\Scripts\python -m unittest discover -s tests
+.\.venv\Scripts\python -m unittest discover -s tests      # all backend tests
 ```
 
-Run both test commands plus the type-check before calling work done. There is no frontend test runner or linter.
+Run the backend tests plus the type-check before calling work done. There is no frontend test runner or linter.
 
 ## Hard rules
 
@@ -44,6 +41,7 @@ Run both test commands plus the type-check before calling work done. There is no
   - Frontend folder: `<Tool>Page.tsx`, `api.ts`, `types.ts`, `<tool>.css`, and optionally `preview.ts` or `thumbnails.ts` (PDF.js).
 - **Share code only when several tools actually need it.** Existing shared code: `backend/app/shared/progress.py`; `frontend/src/shared/components/` (Icon, PdfProgress, `postPdfWithProgress`, `usePdfProgress`, UsageHint); `frontend/src/shared/styles/global.css`; `frontend/src/app/SiteChrome.tsx`.
 - **Wiring a new backend tool** in `backend/app/__init__.py` takes three things: register the blueprint, call its `cleanup_stale_requests` both at startup and in `before_request`, and add its path to the 413 error handler.
+- **Exception:** Scan to PDF has no folders of its own. It is JPG to PDF's page in `mode="scan"`, using the `/api/jpg-to-pdf` endpoint.
 - **Wiring a new frontend tool** in `frontend/src/app/App.tsx`: add a lazy import and a branch in the `activeTool` chain. Then add its catalog entry.
 - **Limits:** usually 25 MB per PDF and 100 MB per request (`MAX_CONTENT_LENGTH` is 101 MB). The frontend validates, but the backend must validate independently.
 - **Tests** use Flask's `create_app().test_client()` and generate PDFs in memory with `pypdf`. Cover success plus the important failure cases (encrypted, invalid, oversized, bad options).
@@ -57,8 +55,9 @@ Run both test commands plus the type-check before calling work done. There is no
 
 ## Git workflow
 
-- Work directly on `main`, and push finished work straight to `origin/main`. Do not create feature branches or pull requests unless asked. (The user changed this on 2026-12-19; PRs #1–#18 used feature branches.)
-- Make one commit per finished change, after the tests and type-check pass.
+- **Never run a git command that changes anything (commit, push, merge, branch, tag, stash, reset, and so on) unless the user asks for it.** You may ask whether to do it once work is finished, but wait for the user's explicit yes. Read-only commands such as `status`, `log`, and `diff` are fine.
+- When the user asks, work directly on `main` and push straight to `origin/main`. Do not create branches or pull requests unless asked. (The user changed this on 2026-12-19; PRs #1–#18 used feature branches, which have since been deleted.)
+- Commit only after the tests and type-check pass, one commit per finished change.
 - Commit messages are short conventional commits: `feat: add Sign PDF tool`, `fix: ...`, `docs: ...`.
 
 ## Gotchas
