@@ -2,7 +2,7 @@
 
 PageKit is a student-focused PDF toolkit: a React + TypeScript + Vite frontend (`frontend/`) and a Flask backend (`backend/`). All processing is local, except that HTML to PDF opens the web address a visitor gives. There are no accounts, no database, and no environment variables.
 
-**Read [DESIGN.md](DESIGN.md) before changing behavior.** It holds the agreed release scope, technology decisions, file-privacy rules, and the definition of done. [FEATURES.md](FEATURES.md) describes how each available tool works. [TODO.md](TODO.md) is the to-do list: check it at the start of a task, add new requests and found issues to it, and move finished items to **Done** with the date. [README.md](README.md) covers only setup and checks; do not put tool details there.
+**Read [DESIGN.md](DESIGN.md) before changing behavior.** It holds the agreed release scope, technology decisions, file-privacy rules, and the definition of done. [FEATURES.md](FEATURES.md) describes how each available tool works. [TODO.md](TODO.md) is the to-do list: check it at the start of a task, add new requests and found issues to it, and move finished items to **Done** with the date. [README.md](README.md) introduces the project to visitors on GitHub: highlights, screenshots (`docs/screenshots/`), setup, and checks. Keep tool details in FEATURES.md, and update its tool table and count when a tool is added.
 
 ## Commands (Windows / PowerShell)
 
