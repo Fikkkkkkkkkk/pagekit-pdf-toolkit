@@ -21,19 +21,28 @@ DPI = 300
 UNSURE = 60  # Tesseract's word confidence, out of 100, below which a page is probably turned the wrong way.
 SURE = 85  # Confidence from which a word read alone is taken as right.
 MAX_REREADS = 200  # Words and cells read again on one page, per language.
-MISREAD_BULLETS = set("eoe°*«»¢©®.·-—~")
+MISREAD_BULLETS = set("eo=°*«»¢©®.·-—~")
+
+
+def misread_bullet(first: tuple, second: tuple, size: float) -> bool:
+    """Whether the first word of a line is really its bullet: one odd letter, well apart from the text."""
+    return len(first[0]) == 1 and first[0] in MISREAD_BULLETS and second[1][0] - first[1][2] > size * 0.6
+
+
 MIRRORED = str.maketrans("()[]{}«»", ")(][}{»«")
 CELL = 4  # Points: the grid on which left-over ink is gathered into pictures.
 SIDE_GAPS = 0.07  # Ems of white beside a word's first and last letters, outside the box Tesseract gives.
 BLUR = 0.13  # Points a scan thickens every stroke by, which would make small print look bold.
 FAMILIES = {"Times New Roman": "Times", "Arial": "Helvetica"}
 
+PICTURE_SURE = 70  # Confidence, out of 100, from which a word in a picture is taken as read.
+
 
 def available() -> bool:
     return os.path.isfile(TESSERACT) and (TESSDATA / "eng.traineddata").is_file()
 
 
-def _tesseract(image: Image.Image, *options: str, more: list[Image.Image] | None = None) -> str:
+def run_tesseract(image: Image.Image, *options: str, more: list[Image.Image] | None = None) -> subprocess.CompletedProcess:
     """The page (or several small pictures) goes in and the text comes out through pipes: nothing is written to disk."""
     stream = BytesIO()
     if more:
@@ -41,13 +50,17 @@ def _tesseract(image: Image.Image, *options: str, more: list[Image.Image] | None
     else:
         image.save(stream, format="PPM")
     try:
-        done = subprocess.run(
+        return subprocess.run(
             [TESSERACT, "stdin", "stdout", "--tessdata-dir", str(TESSDATA), "--dpi", str(DPI), *options],
             input=stream.getvalue(), capture_output=True, timeout=120, check=False,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise WordConversionError("A scanned page could not be read. Try a clearer or smaller scan.") from exc
+
+
+def _tesseract(image: Image.Image, *options: str, more: list[Image.Image] | None = None) -> str:
+    done = run_tesseract(image, *options, more=more)
     return done.stdout.decode("utf-8", "replace") + (done.stderr.decode("utf-8", "replace") if "0" in options else "")
 
 
@@ -90,6 +103,7 @@ def _read(image: Image.Image) -> tuple[list[list[tuple]], list[tuple[int, ...]]]
             if not words:
                 continue
             tall = median(word[1][3] - word[1][1] for word in words)
+            words = [word for word in words if not re.fullmatch("[_—–-]+", word[0]) or word[0] != "_" and word[1][2] - word[1][0] <= tall * 2]  # The shaft of an arrow.
             start = 0
             for index in range(1, len(words) + 1):  # Table cells on one row are lines of their own.
                 if index == len(words) or words[index][1][0] - words[index - 1][1][2] > tall * 2 or any(words[index - 1][1][2] - 6 <= x <= words[index][1][0] + 6 for x in uprights):
@@ -113,6 +127,27 @@ def _read_alone(grey: Image.Image, boxes: list, language: str) -> list[tuple[str
         words = [word for word in words if word[1]]
         answers.append((" ".join(text for _, text in words), min(sure for sure, _ in words)) if words else None)
     return answers if len(answers) == len(cells) else [None] * len(cells)
+
+
+def read_arabic_shape(pictures: list[Image.Image]) -> str | None:
+    """Joined Arabic letters, drawn alone in several sizes on small grey pictures; None unless every size reads the same."""
+    found = [_read_alone(picture, [(0, 0, *picture.size)], "ara")[0] for picture in pictures]
+    if all(word and word[1] >= PICTURE_SURE and re.fullmatch("[\u0621-\u064a]{2,}", word[0]) for word in found) and len({word[0] for word in found}) == 1:
+        return found[0][0]
+    return None
+
+
+def read_word_pictures(pictures: list[Image.Image]) -> list[str | None]:
+    """Arabic words that a PDF gives only as pictures (RGBA); None for one that is not certain, because a hole is better than a wrong letter."""
+    if not pictures or not available():
+        return [None] * len(pictures)
+    sheet = Image.new("L", (max(picture.width for picture in pictures), sum(picture.height for picture in pictures)), 255)
+    boxes, top = [], 0
+    for picture in pictures:
+        sheet.paste(picture.convert("L"), (0, top), picture.getchannel("A"))
+        boxes.append((0, top, picture.width, top + picture.height))
+        top += picture.height
+    return [word[0] if word and word[1] >= PICTURE_SURE else None for word in _read_alone(sheet, boxes, "ara")]
 
 
 def _cell(box, rules) -> tuple[int, int, int, int] | None:
@@ -159,27 +194,36 @@ def _reread(image: Image.Image, lines: list, rules: list) -> list:
                 ink = grey.crop(cell).point(lambda value: 255 if value < 150 else 0).getbbox() or (0, 0, cell[2] - cell[0], cell[3] - cell[1])
                 around = (cell[0] + ink[0], cell[1] + ink[1], cell[0] + ink[2], cell[1] + ink[3])
                 rest.append([])
-                doubtful["ara" if arabic else "eng"].append((cell, rest[-1], (text, around, 0, words[0][3] if arabic else around[3]), lettered and not arabic))
+                doubtful["ara" if arabic else "eng"].append((cell, rest[-1], (text, around, min(word[2] for word in words) if arabic else 0, words[0][3] if arabic else around[3]), lettered and not arabic))
             else:
                 rest += cells[cell]
     checked = []
+    any_arabic = any(ARABIC.search(word[0]) for line in lines for word in line)
     for line in rest:
         checked.append(line if not line else [])
         for word in line:
             if word[2] < SURE and (ARABIC.search(word[0]) or word[2] < (UNSURE if len(word[0]) > 2 else 70)) and any(char.isalnum() for char in word[0]):
-                doubtful["ara"].append((word[1], checked[-1], word, not ARABIC.search(word[0]) and sum(char.isalnum() for char in word[0]) > 2))
+                doubtful["ara" if any_arabic or len(word[0]) > 2 else "eng"].append((word[1], checked[-1], word, not ARABIC.search(word[0]) and sum(char.isalnum() for char in word[0]) > 2))
             else:
                 checked[-1].append(word)
     for language, asked in doubtful.items():
         asked = asked[:MAX_REREADS]
         for (_, line, word, choice), found in zip(asked, _read_alone(grey, [box for box, *_ in asked], language)):
-            if _arabic_word(found) if language == "ara" else found is not None and found[1] >= SURE and (found[0].isalpha() if choice else found[0].isalnum()):
+            # Read alone, a letter can lose its dots or its hamza to the cell's edge. Two readings of the same letters are certain enough.
+            # And a word read with certainty on the page is not given up for an uncertain second look.
+            if language == "ara" and (found and word[2] >= SURE and _bare(found[0]) == _bare(word[0]) or word[2] >= 90 and re.fullmatch("[\u0621-\u064a]{3,}", word[0]) and (not found or found[1] < SURE)):
+                line.append(word)
+            elif _arabic_word(found) if language == "ara" else found is not None and found[1] >= SURE and (found[0].isalpha() if choice else found[0].isalnum()):
                 line.append((found[0], word[1], found[1], word[3]))
             elif choice and language == "ara":
                 line.append(word)
         for line in checked:
             line.sort(key=lambda word: word[1][0])
     return [line for line in checked if line]
+
+
+def _bare(text: str) -> str:
+    return text.translate(str.maketrans("أإآي", "اااى"))
 
 
 def _legible(line) -> bool:
@@ -206,14 +250,54 @@ def read_scan(image: Image.Image) -> tuple[Image.Image, list, list, list]:
     if turn:
         image = _straight(image.rotate(-turn, expand=True))
         lines, rules = _read(image)
+    from ..ocr_pdf import processing as finer  # Here, because that tool is built on this one.
+
+    grey = image.convert("L")
+    finer._off_arrows(grey, lines)
+    for line in lines:  # A tick is this list's bullet, and a letter Tesseract knows between quotes is one.
+        for index, (text, box, sure, base) in enumerate(line):
+            if index == 0 and len(text) <= 3 and finer._tick(grey, box):
+                line[index] = ("✓", box, 100, base)
+    quoted = [[word] for line in lines for word in line if word[2] >= PICTURE_SURE and re.fullmatch("[“”\"][\u0621-\u064a][“”\"]", word[0])]
     read = [line for line in lines if _legible(line) or _cell((line[0][1][0], line[0][1][1], line[-1][1][2], line[0][1][3]), rules)]
     lines_read = _reread(image, read, rules)
     kept = [word[1] for line in lines_read for word in line]
+    for word, in quoted:
+        if word[1] not in kept:
+            kept.append(word[1])
+            beside = next((line for line in lines_read if line[0][1][1] < (word[1][1] + word[1][3]) / 2 < line[0][1][3]), None)
+            if beside:
+                beside.append(word)
+                beside.sort(key=lambda word: word[1][0])
+            else:
+                lines_read.append([word])
     unread = [
         (line[0][1][0], min(word[1][1] for word in line), line[-1][1][2], max(word[1][3] for word in line)) for line in
         [line for line in lines if line not in read] + [[word] for line in read for word in line if not any(box[0] < word[1][2] and word[1][0] < box[2] and box[1] < word[1][3] and word[1][1] < box[3] for box in kept)]
     ]
-    return image, lines_read, rules, unread
+    # What is left is read once more, each piece alone, and taken only when it is certain; in a longer line one word may be less so.
+    lying = finer._missed(grey, lines_read, rules)[0]
+    pieces = [finer._piece(grey, box) for box in lying]
+    for box, (_, left, top), words in zip(lying, pieces, finer._read_lines([piece for piece, _, _ in pieces])):
+        text = "".join(word[0] for word in words)
+        if (len(text) >= 3 or len(text) == 2 and text.isdigit()) and text.isascii() and sorted(word[2] for word in words)[len(words) > 3] >= SURE and min(word[2] for word in words) >= UNSURE:
+            base = box[3] - (box[3] - box[1]) * 0.22
+            lines_read.append([(text, (left + at[0], top + at[1], left + at[2], top + at[3]), sure, base) for text, at, sure in words])
+            unread = [other for other in unread if not (box[0] < other[2] and other[0] < box[2] and box[1] < (other[1] + other[3]) / 2 < box[3])]
+    before = [list(line) for line in lines_read]
+    finer._read_formulas(grey, lines_read)
+    for line, old in zip(lines_read, before):  # Formulas stay as they look, with their raised figures; only labels such as 5cm are taken.
+        line[:] = [new if re.fullmatch(r"\(?\d+[a-z]{2}\)?", new[0]) else word for new, word in zip(line, old)]
+    finer._read_unsure(grey, lines_read)
+    finer._read_quoted(grey, lines_read)
+    finer._split_words(grey, lines_read)
+    apart = []
+    for line in lines_read:  # Where a word was taken out, what follows may be a label of its own.
+        tall = median(word[1][3] - word[1][1] for word in line)
+        apart.append([line[0]])
+        for before, word in zip(line, line[1:]):
+            apart.append([word]) if word[1][0] - before[1][2] > tall * 3 else apart[-1].append(word)
+    return image, apart, rules, unread
 
 
 def _ink(image: Image.Image, box) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
@@ -291,6 +375,8 @@ def _hex(colour) -> str:
 def _text_colour(paper, ink) -> tuple[int, int, int]:
     if max(ink) - min(ink) >= 60:
         return ink
+    if sum(paper) > sum(ink) > 3 * 150:
+        return ink  # Pale on purpose, as a running title.
     return (255, 255, 255) if sum(ink) > sum(paper) else (0, 0, 0)  # Blurred edges make black look grey.
 
 
@@ -330,14 +416,26 @@ def _styles(image: Image.Image, lines: list, unit: float) -> tuple[str, list, li
     def line_size(line, heavy: bool) -> float:
         found = fit(line, family, heavy)
         tall = median(box[3] - box[1] for _, box, _, _ in line) / unit
-        return found[0] if found and 0.5 <= tall / found[0] <= 1.5 else tall * 1.15
+        # The height misleads where an arrow or a line runs through the words; widths that all fit do not.
+        return found[0] if found and (0.5 <= tall / found[0] <= 1.5 or len(line) >= 3 and found[1] < found[2] * 0.05) else tall * 1.15
 
     sizes = [line_size(line, False) for line in lines]
-    strokes = [max(0.1, median(_stroke(grey, box, colours[0]) for colours, box in row) / unit - BLUR) / size for row, size in zip(looks, sizes)]
+    strokes = []
+    for line, row, size in zip(lines, looks, sizes):
+        long = [look for word, look in zip(line, row) if sum(char.isalpha() for char in word[0]) > 2] or row  # Signs and figures say less.
+        strokes.append(max(0.1, median(_stroke(grey, box, colours[0]) for colours, box in long) / unit - BLUR) / size)
     letters = [sum(char.isalpha() for word in line for char in word[0]) for line in lines]
-    usual = median([stroke for stroke, line in zip(strokes, lines) for _ in line] or [1])
+    counted = sorted(stroke for stroke, line in zip(strokes, lines) for word in line if not ARABIC.search(word[0])) or [1]
+    # Much of the page can be bold: its thinner part is the ordinary text.
+    usual = median(stroke for stroke in counted if stroke <= counted[len(counted) // 5] * 1.2)
     # Bold is judged over a line; a few digits are too little to tell by.
-    heavies = [stroke > usual * (1.2 if count >= 5 else 1.4) and sum(len(word[0]) for word in line) > 2 for stroke, count, line in zip(strokes, letters, lines)]
+    heavies = [stroke > usual * (1.19 if count >= 12 else 1.22 if count >= 5 else 1.4) and sum(len(word[0]) for word in line) > 2 for stroke, count, line in zip(strokes, letters, lines)]
+    for index, line in enumerate(lines):  # A number before a line is like the line.
+        _, top, right, bottom = line[-1][1]
+        if not letters[index]:
+            after = [other for other, near in enumerate(lines) if letters[other] >= 5 and near[0][1][1] < (top + bottom) / 2 < near[0][1][3] and 0 <= near[0][1][0] - right < (bottom - top) * 5]
+            if after:
+                heavies[index] = heavies[min(after, key=lambda other: lines[other][0][1][0])]
     sizes = [line_size(line, True) if heavy else size for line, heavy, size in zip(lines, heavies, sizes)]
     weights = sorted((size, sum(len(word[0]) for word in line)) for size, line in zip(sizes, lines))
     body, half = 0.0, sum(weight for _, weight in weights) / 2
@@ -346,8 +444,9 @@ def _styles(image: Image.Image, lines: list, unit: float) -> tuple[str, list, li
         if half <= 0:
             body = round(size * 2) / 2
             break
-    # One or two letters say little about their size.
-    sizes = [body if abs(size - body) <= body * (0.12 if any(len(word[0]) > 2 for word in line) else 0.4) else max(4, round(size * 2) / 2) for size, line in zip(sizes, lines)]
+    # One or two letters say little about their size, and so does an Arabic word without tall letters.
+    pale = [all(_text_colour(*colours) not in ((0, 0, 0), (255, 255, 255)) for colours, _ in row) for row in looks]  # A running title, often a little smaller.
+    sizes = [body if not faint and abs(size - body) <= body * (0.12 if any(len(word[0]) > 2 and not ARABIC.search(word[0]) for word in line) else 0.4) else max(4, round(size * 2) / 2) for size, line, faint in zip(sizes, lines, pale)]
     return family, looks, heavies, sizes
 
 
@@ -414,7 +513,7 @@ def write_scanned_page(writer, page, scan: tuple[Image.Image, list, list, list],
     for line, row, heavy, size in zip(lines, looks, heavies, sizes):
         words = sorted(zip(line, row), key=lambda item: item[0][1][0])
         first = words[0][0]
-        if len(words) > 1 and len(first[0]) == 1 and first[0] in MISREAD_BULLETS and words[1][0][1][0] - first[1][2] > size * unit * 0.6:
+        if len(words) > 1 and misread_bullet(first, words[1][0], size * unit):
             words[0] = (("•", *first[1:]), *words[0][1:])
         for mark in marks:  # A bullet Tesseract did not read at all.
             if mark[3] - mark[1] >= 2 * unit and 0 < first[1][0] - mark[2] <= 40 * unit and first[3] - size * unit <= (mark[1] + mark[3]) / 2 <= first[3] and mark not in used:
@@ -431,13 +530,21 @@ def write_scanned_page(writer, page, scan: tuple[Image.Image, list, list, list],
             if leans[index - 1] == leans[index + 1]:
                 leans[index] = leans[index - 1]
         leans = iter(leans + [False])
+        dark = any(_text_colour(*colours) == (0, 0, 0) for _, (colours, _) in words)
         group = []
         for word, (colours, _) in words + [((None, (10**9,) * 4, 0, 0), ((0, 0), None))]:
             leaning = next(leans)
             text, colour = word[0], _text_colour(*colours) if word[0] else None
+            if dark and colour and max(colour) - min(colour) < 60 and colour != (255, 255, 255):
+                colour = (0, 0, 0)  # A short word in a black line only looks pale.
             if text and mixed and ARABIC.search(text) and len(text) > 2:  # Among Latin text, brackets around an Arabic word belong to the line, not to the word.
                 x0, y0, x1, y1 = word[1]
                 wide = round(size * unit * 0.33)
+                if text[0] in "“”\"" and text[-1] in "“”\"":
+                    show("“", x0 / unit, baseline, size, wide / unit, heavy, colour)
+                    show("”", (x1 - wide) / unit, baseline, size, wide / unit, heavy, colour)
+                    word = (text[1:-1], (x0 + wide, y0, x1 - wide, y1), *word[2:])
+                    text, (x0, y0, x1, y1) = word[:2]
                 for closes, x in ((text[-1] == ")", x0), (text[0] == "(", x1 - wide)):
                     if closes:
                         show("(" if x == x0 else ")", x / unit, baseline, size, wide / unit, heavy, colour)

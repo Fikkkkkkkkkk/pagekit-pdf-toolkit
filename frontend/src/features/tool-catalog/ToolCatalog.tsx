@@ -37,7 +37,7 @@ export function ToolCatalog() {
   return (
     <section className="catalog-section" id="catalog" aria-labelledby="catalog-title">
       <div className="catalog-heading">
-        <div><span className="eyebrow">THE TOOL LIBRARY</span><h2 id="catalog-title">Find your next PDF tool<span className="accent-dot">.</span></h2><p>Merge PDF, Split PDF, Organize pages, Rotate PDF, Add page numbers, Crop PDF, Compress PDF, PDF to Word, Word to PDF, PDF to JPG, Protect PDF, Edit PDF, Watermark PDF, JPG to PDF, Unlock PDF, and Sign PDF are ready to use. Explore the rest of the toolkit planned for PageKit.</p></div>
+        <div><span className="eyebrow">THE TOOL LIBRARY</span><h2 id="catalog-title">Find your next PDF tool<span className="accent-dot">.</span></h2><p>Organize, convert, edit, protect, and check your PDFs. Tools marked as available are ready to use; the others are planned.</p></div>
         <span className="catalog-count">{tools.length} tools in the library</span>
       </div>
 

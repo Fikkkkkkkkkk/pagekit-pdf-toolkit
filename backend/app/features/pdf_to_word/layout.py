@@ -129,7 +129,7 @@ def _font_style(font) -> tuple[bool, bool, bool, str | None]:
     italic = "italic" in lower or "oblique" in lower
     underline = "underline" in lower
     key = re.split(r"[,-]", base)[0].lower().replace(" ", "")
-    key = OFFICE_FONTS.get(key) or OFFICE_FONTS.get(re.sub(r"(psmt|mt|ps)$", "", key))
+    key = OFFICE_FONTS.get(re.sub(r"[ ,-]", "", lower)) or OFFICE_FONTS.get(key) or OFFICE_FONTS.get(re.sub(r"(psmt|mt|ps)$", "", key))
     flags = int(descriptor.get("/Flags", 0)) if descriptor else 0
     if key:
         family = key
@@ -979,6 +979,8 @@ def _join_arabic_marks(spans: list[TextSpan]) -> list[TextSpan]:
         near = [letter for letter in letters if abs(letter.y - span.y) <= letter.size and letter.x - 1 <= span.x <= letter.x + letter.width + 1]
         if near:
             letter = min(near, key=lambda item: abs(item.y - span.y))
+            if span.text.strip() == "\u0650" and letter.y - span.y > span.size * 0.3 and not any("\u0651" in unicodedata.normalize("NFKC", other.text) and abs(other.x - span.x) <= span.size * 0.2 and abs(other.y - span.y) <= span.size * 0.8 for other in spans):
+                span.text = "\u064e"  # The same stroke: under a letter it is an i, but this one is drawn above, where it is an a.
             span.y, span.baseline = letter.y, letter.baseline
             kept.append(span)
         elif any(other is not span and abs(other.baseline - span.baseline) <= 0.5 and other.text.strip() and abs(other.x + other.width - span.x) <= span.size for other in spans):
@@ -988,7 +990,35 @@ def _join_arabic_marks(spans: list[TextSpan]) -> list[TextSpan]:
 
 def _arabic_text(text: str) -> str:
     # Presentation forms become plain letters so Word shapes them; some mark forms decompose with a space.
-    return re.sub(r" (?=[\u064b-\u065f\u0670])", "", unicodedata.normalize("NFKC", text))
+    text = re.sub(r" (?=[\u064b-\u065f\u0670])", "", unicodedata.normalize("NFKC", text))
+    # A joined shape is one drawing, so its marks come after its last letter. Give them to the letter they belong to.
+    text = re.sub(rf"(لل)(ه)({MARK}+)", _marks_of_allah, text)
+    text = re.sub(rf"ل([اأإآ])({MARK}+)", _marks_of_lam_alef, text)
+    return re.sub(rf"{MARK}{{2,}}", lambda match: "".join(dict.fromkeys(match[0])), text)
+
+
+MARK = "[\u064b-\u0652\u0670\u06e1]"
+
+
+def _marks_of_allah(match: re.Match) -> str:
+    marks = match[3]
+    if "\u0651" not in marks:
+        return match[0]
+    above = "\u0651" + next((mark for mark in marks if mark in "\u064e\u0670"), "")
+    for mark in above:
+        marks = marks.replace(mark, "", 1)
+    return match[1] + above + match[2] + marks
+
+
+def _marks_of_lam_alef(match: re.Match) -> str:
+    # A plain alef takes no short vowel, only the ending -an; one with a hamza has its own, but is never silent.
+    own = "".join(mark for mark in match[2] if (mark == "\u064b" if match[1] == "ا" else mark not in "\u0651\u0652\u06e1"))
+    return "ل" + "".join(mark for mark in match[2] if mark not in own) + match[1] + own
+
+
+def real_letters(text: str) -> str:
+    """Arabic letters stored by their drawn shape, as plain letters: only those can be searched, and are joined and ordered by every program."""
+    return re.sub("[\ufb50-\ufdff\ufe70-\ufefc]+", lambda match: unicodedata.normalize("NFKC", match[0]), text)
 
 
 def _unreverse_neutrals(line: TextLine) -> None:
@@ -1022,14 +1052,19 @@ def _arabic_reading_order(line: TextLine) -> None:
         for char in span.text:
             if groups and unicodedata.combining(char):
                 groups[-1].append(char)
+            elif groups and unicodedata.combining(groups[0][0]) and len(groups) == 1:
+                groups[0].insert(0, char)  # A mark stored before its letter.
             else:
                 groups.append([char])
         clusters[id(span)] = groups
     for mark in (span for span in line.spans if _arabic_mark(span.text)):
-        owner = min(bases, key=lambda span: 0 if span.x - 1 <= mark.x <= span.x + span.width + 1 else min(abs(mark.x - span.x), abs(mark.x - span.x - span.width)))
+        middle = mark.x + mark.size * 0.1  # Its own width is not always known.
+        owner = min(bases, key=lambda span: max(0, span.x - middle, middle - span.x - span.width))
         groups = clusters[id(owner)]
         # Letters within a fragment are already in reading order, so the first one is the rightmost.
-        index = min(len(groups) - 1, max(0, int((owner.x + owner.width - mark.x) / max(owner.width, 0.1) * len(groups))))
+        wide = [max(owner.measure(group[0]), 0.01) if owner.measure else 1 for group in groups]
+        passed = (owner.x + owner.width - middle) / max(owner.width, 0.1) * sum(wide)
+        index = next((index for index in range(len(groups)) if passed < sum(wide[:index + 1])), len(groups) - 1)
         if groups[index][0].isspace() and index:
             index -= 1  # A mark drawn over a word gap belongs to the letter before it.
         groups[index].append(mark.text)
@@ -1632,18 +1667,8 @@ def _spaced(previous: TextSpan, span: TextSpan) -> bool:
     return gap > span.size * (0.04 if previous.ends_spaced else 0.12) or previous.ends_spaced and gap < -span.size * 0.3
 
 
-def write_line(paragraph, line: TextLine) -> None:
-    if line.marker_text is not None and line.marker_body_x is not None:
-        marker_span = line.spans[0]
-        _add_styled_run(paragraph, line.marker_text, marker_span)
-        paragraph.add_run("\t")
-        if len(line.spans) == 1:
-            _add_styled_run(paragraph, marker_span.text[len(line.marker_text):].lstrip(), marker_span)
-            return
-        body = [span for span in sorted(line.spans, key=lambda item: item.x) if span.x >= line.marker_body_x - 0.5]
-    else:
-        rtl = all(span.rtl for span in line.spans)
-        body = sorted(line.spans, key=lambda item: -item.x if rtl else item.x)
+def with_gaps(body: list[TextSpan], line: TextLine):
+    """Each span with what stands between it and the one before it."""
     previous_end: float | None = None
     previous_span: TextSpan | None = None
     for span in body:
@@ -1658,13 +1683,29 @@ def write_line(paragraph, line: TextLine) -> None:
         prefix = (span.column_start if previous_span is not None else "") or (" " if needs_space and not re.match(r"^[.,;:!?)}\]]", span.text) else "")
         if span is line.page_ref or line.tab_stops and span.x in line.tab_stops:
             prefix = "\t"
+        yield prefix, span, previous_span
+        previous_end = span.x + span.width
+        previous_span = span
+
+
+def write_line(paragraph, line: TextLine) -> None:
+    if line.marker_text is not None and line.marker_body_x is not None:
+        marker_span = line.spans[0]
+        _add_styled_run(paragraph, line.marker_text, marker_span)
+        paragraph.add_run("\t")
+        if len(line.spans) == 1:
+            _add_styled_run(paragraph, marker_span.text[len(line.marker_text):].lstrip(), marker_span)
+            return
+        body = [span for span in sorted(line.spans, key=lambda item: item.x) if span.x >= line.marker_body_x - 0.5]
+    else:
+        rtl = all(span.rtl for span in line.spans)
+        body = sorted(line.spans, key=lambda item: -item.x if rtl else item.x)
+    for prefix, span, previous_span in with_gaps(body, line):
         if prefix == " " and (span.underline or span.strike or span.shade or span.link) and previous_span.image is None:
             # The space before a link or underlined word is not part of it.
             _add_styled_run(paragraph, " ", span if (previous_span.underline, previous_span.shade, previous_span.link) == (span.underline, span.shade, span.link) else replace(previous_span, superscript=False, subscript=False, comments=()))
             prefix = ""
         _add_styled_run(paragraph, prefix + span.text, span)
-        previous_end = span.x + span.width
-        previous_span = span
 
 
 def _half_points(span: TextSpan) -> int:

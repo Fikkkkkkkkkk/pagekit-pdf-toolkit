@@ -14,6 +14,7 @@ const positions: { value: WatermarkPosition; label: string }[] = [
   { value: 'bottom-left', label: 'Bottom left' }, { value: 'bottom-center', label: 'Bottom center' }, { value: 'bottom-right', label: 'Bottom right' },
 ]
 const initialOptions: WatermarkOptions = {
+  kind: 'text', image: null, imageSize: 40,
   text: '', position: 'middle-center', rotation: -30, color: '#5964a8', opacity: 30,
   fontFamily: 'helvetica', fontSize: 36, bold: false, italic: false, underline: false,
   mosaic: false, layer: 'over',
@@ -33,6 +34,16 @@ function ApproximateOverlay({ options, preview }: { options: WatermarkOptions; p
     top: { top: 16, middle: 50, bottom: 84 }[vertical],
     anchor: { left: '0%', center: '-50%', right: '-100%' }[horizontal],
   }]
+  if (options.kind === 'image') {
+    if (!options.image) return null
+    const { url, shape } = options.image, page = preview.height / preview.width
+    const wide = Math.min(options.imageSize / 100, options.mosaic ? 0.3 : 1, page * (options.mosaic ? 0.24 : 1) / shape), tall = wide * shape / page
+    const middle = (point: { left: number; top: number }) => options.mosaic ? point : {
+      left: { left: 4 + wide * 50, center: 50, right: 96 - wide * 50 }[horizontal],
+      top: tall < 0.92 ? Math.min(Math.max(point.top, tall * 50 + 4), 96 - tall * 50) : 50,
+    }
+    return <>{points.map((point, index) => { const at = middle(point); return <img key={index} className="watermark-preview__overlay" aria-hidden="true" alt="" src={url} style={{ left: `${at.left}%`, top: `${at.top}%`, width: `${wide * 100}%`, height: 'auto', maxWidth: 'none', opacity: options.opacity / 100, transformOrigin: 'center', transform: `translate(-50%, -50%) rotate(${-options.rotation}deg)`, mixBlendMode: options.layer === 'behind' ? 'multiply' : 'normal' }} /> })}</>
+  }
   const label = options.text || 'Your watermark'
   const maxWidth = options.mosaic ? 0.27 : 0.82
   const effectiveSize = Math.min(options.fontSize, preview.width * maxWidth / Math.max(label.length * widthFactors[options.fontFamily], 1))
@@ -98,12 +109,25 @@ export function WatermarkPdfPage() {
     setError('')
   }
 
+  async function chooseImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 10 * 1024 * 1024) { setError('Choose a PNG or JPG image up to 10 MB.'); return }
+    const url = URL.createObjectURL(file), picture = new Image()
+    picture.src = url
+    try { await picture.decode() } catch { URL.revokeObjectURL(url); setError('This image could not be read. Choose another one.'); return }
+    if (options.image) URL.revokeObjectURL(options.image.url)
+    updateOptions({ image: { file, url, shape: picture.naturalHeight / picture.naturalWidth } })
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !file) return
-    if (!options.text.trim()) { setError('Enter text for the watermark.'); return }
+    if (options.kind === 'image' && !options.image) { setError('Choose an image for the watermark.'); return }
+    if (options.kind === 'text' && !options.text.trim()) { setError('Enter text for the watermark.'); return }
     if (options.text.length > 80) { setError('Use up to 80 characters of watermark text.'); return }
-    if (!Number.isInteger(options.fontSize) || options.fontSize < 8 || options.fontSize > 72) { setError('Choose a font size from 8 to 72 points.'); return }
+    if (options.kind === 'text' && (!Number.isInteger(options.fontSize) || options.fontSize < 8 || options.fontSize > 72)) { setError('Choose a font size from 8 to 72 points.'); return }
     clearResult()
     setError('')
     setBusy(true)
@@ -144,25 +168,29 @@ export function WatermarkPdfPage() {
 
   return <section className="watermark-page"><div className="container">
     <a className="watermark-back" href="#catalog">← All tools</a>
-    <div className="watermark-intro"><span className="eyebrow">EDIT YOUR DOCUMENTS</span><h1>Watermark PDF<span className="accent-dot">.</span></h1><p>Place a customizable text mark on every page of a new PDF copy.</p></div>
+    <div className="watermark-intro"><span className="eyebrow">EDIT YOUR DOCUMENTS</span><h1>Watermark PDF<span className="accent-dot">.</span></h1><p>Place your own text or logo on every page of a new PDF copy.</p></div>
     <form onSubmit={handleSubmit}>
       <div className="usage-layout">
         <div className="watermark-panel"><div className="watermark-heading"><span className="watermark-step">01</span><div><h2>Choose your PDF</h2><p>Upload one unlocked PDF. Your original stays unchanged.</p></div></div>
           <label className="watermark-picker"><input type="file" accept=".pdf,application/pdf" onChange={chooseFile} disabled={busy} /><span className="watermark-picker__icon"><Icon name="watermark" /></span><strong>{file ? 'Choose a different PDF' : 'Choose a PDF file'}</strong><span>PDF only · up to 25 MB</span></label>
           {file && source && <p className="watermark-file"><strong>{file.name}</strong> · {fileSize(file.size)} · {source.pageCount} {source.pageCount === 1 ? 'page' : 'pages'}</p>}
         </div>
-        <UsageHint icon="watermark" title="Make the mark fit" steps={[{ title: 'Preview the source page', detail: 'Preview the first page of your document.' }, { title: 'Design the text', detail: 'Set position, style, opacity, and layering.' }, { title: 'Inspect the result', detail: 'The live view is approximate; review the generated PDF.' }]} />
+        <UsageHint icon="watermark" title="Make the mark fit" steps={[{ title: 'Preview the source page', detail: 'Preview the first page of your document.' }, { title: 'Design the mark', detail: 'Use text or an image, and set its place and opacity.' }, { title: 'Inspect the result', detail: 'The live view is approximate; review the generated PDF.' }]} />
       </div>
 
       {file && source && <div className="watermark-panel"><div className="watermark-heading"><span className="watermark-step">02</span><div><h2>Design your watermark</h2><p>The same settings apply to every page. Changes appear in the approximate preview.</p></div></div>
         <div className="watermark-editor">
           <div className="watermark-controls">
-            <label className="watermark-text">Watermark text<input type="text" value={options.text} onChange={event => updateOptions({ text: event.target.value })} maxLength={80} placeholder="Type your watermark, e.g. DRAFT" disabled={busy} required /><small>One line, up to 80 Western European characters.</small></label>
+            <fieldset className="watermark-layer"><legend>Watermark with</legend><div><label><input type="radio" name="kind" checked={options.kind === 'text'} onChange={() => updateOptions({ kind: 'text', rotation: -30 })} disabled={busy} /> Text</label><label><input type="radio" name="kind" checked={options.kind === 'image'} onChange={() => updateOptions({ kind: 'image', rotation: 0 })} disabled={busy} /> Image</label></div></fieldset>
+            {options.kind === 'image' ? <>
+            <label key="image" className="watermark-text">Watermark image<input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" onChange={event => void chooseImage(event)} disabled={busy} /><small>{options.image ? options.image.file.name : 'PNG or JPG, up to 10 MB. A PNG keeps its see-through parts.'}</small></label>
+            <div className="watermark-tuning"><label>Size <span>{options.imageSize}% of the page width</span><input type="range" min="5" max="100" step="5" value={options.imageSize} onChange={event => updateOptions({ imageSize: Number(event.target.value) })} disabled={busy} /></label></div></> : <>
+            <label key="text" className="watermark-text">Watermark text<input type="text" value={options.text} onChange={event => updateOptions({ text: event.target.value })} maxLength={80} placeholder="Type your watermark, e.g. DRAFT" disabled={busy} required /><small>One line, up to 80 Western European characters.</small></label>
             <div className="watermark-font-row"><label>Font family<select value={options.fontFamily} onChange={event => updateOptions({ fontFamily: event.target.value as WatermarkOptions['fontFamily'] })} disabled={busy}><option value="helvetica">Helvetica</option><option value="times">Times</option><option value="courier">Courier</option></select></label><label>Size (pt)<input type="number" min="8" max="72" step="1" value={options.fontSize} onChange={event => updateOptions({ fontSize: Number(event.target.value) })} disabled={busy} required /></label></div>
-            <div className="watermark-style" role="group" aria-label="Text style"><button type="button" aria-label="Bold" aria-pressed={options.bold} className={options.bold ? 'selected' : ''} onClick={() => updateOptions({ bold: !options.bold })} disabled={busy}><strong>B</strong></button><button type="button" aria-label="Italic" aria-pressed={options.italic} className={options.italic ? 'selected' : ''} onClick={() => updateOptions({ italic: !options.italic })} disabled={busy}><em>I</em></button><button type="button" aria-label="Underline" aria-pressed={options.underline} className={options.underline ? 'selected' : ''} onClick={() => updateOptions({ underline: !options.underline })} disabled={busy}><u>U</u></button></div>
+            <div className="watermark-style" role="group" aria-label="Text style"><button type="button" aria-label="Bold" aria-pressed={options.bold} className={options.bold ? 'selected' : ''} onClick={() => updateOptions({ bold: !options.bold })} disabled={busy}><strong>B</strong></button><button type="button" aria-label="Italic" aria-pressed={options.italic} className={options.italic ? 'selected' : ''} onClick={() => updateOptions({ italic: !options.italic })} disabled={busy}><em>I</em></button><button type="button" aria-label="Underline" aria-pressed={options.underline} className={options.underline ? 'selected' : ''} onClick={() => updateOptions({ underline: !options.underline })} disabled={busy}><u>U</u></button></div></>}
             <fieldset className="watermark-position-field"><legend>Position</legend><div className="watermark-position-grid" role="group" aria-label="Watermark position">{positions.map(item => <button key={item.value} type="button" aria-label={item.label} aria-pressed={options.position === item.value && !options.mosaic} className={options.position === item.value && !options.mosaic ? 'selected' : ''} onClick={() => updateOptions({ position: item.value })} disabled={busy || options.mosaic}><span aria-hidden="true" /></button>)}</div></fieldset>
             <label className="watermark-check"><input type="checkbox" checked={options.mosaic} onChange={event => updateOptions({ mosaic: event.target.checked })} disabled={busy} /><span><strong>Mosaic</strong><small>Repeat the watermark across the page. The single-position grid is not used.</small></span></label>
-            <div className="watermark-tuning"><label>Rotation <span>{options.rotation}°</span><input type="range" min="-180" max="180" step="5" value={options.rotation} onChange={event => updateOptions({ rotation: Number(event.target.value) })} disabled={busy} /></label><label>Color<input type="color" value={options.color} onChange={event => updateOptions({ color: event.target.value })} disabled={busy} /></label><label>Opacity <span>{options.opacity}%</span><input type="range" min="1" max="100" value={options.opacity} onChange={event => updateOptions({ opacity: Number(event.target.value) })} disabled={busy} /></label></div>
+            <div className="watermark-tuning"><label>Rotation <span>{options.rotation}°</span><input type="range" min="-180" max="180" step="5" value={options.rotation} onChange={event => updateOptions({ rotation: Number(event.target.value) })} disabled={busy} /></label>{options.kind === 'text' && <label>Color<input type="color" value={options.color} onChange={event => updateOptions({ color: event.target.value })} disabled={busy} /></label>}<label>Opacity <span>{options.opacity}%</span><input type="range" min="1" max="100" value={options.opacity} onChange={event => updateOptions({ opacity: Number(event.target.value) })} disabled={busy} /></label></div>
             <fieldset className="watermark-layer"><legend>Layer</legend><div><label><input type="radio" name="layer" checked={options.layer === 'over'} onChange={() => updateOptions({ layer: 'over' })} disabled={busy} /> Over content</label><label><input type="radio" name="layer" checked={options.layer === 'behind'} onChange={() => updateOptions({ layer: 'behind' })} disabled={busy} /> Behind content</label></div><p>Behind may be hidden by opaque page backgrounds. The live preview approximates layering; check the generated PDF.</p></fieldset>
           </div>
           <div className="watermark-preview"><div className="watermark-preview__heading"><strong>{result ? 'Actual generated PDF preview' : 'Approximate live preview'}</strong>{result ? <label>Page <select value={previewPage} onChange={event => void showPage(Number(event.target.value))} disabled={previewBusy}>{Array.from({ length: resultPreview?.pageCount ?? source.pageCount }, (_, index) => <option value={index + 1} key={index}>{index + 1}</option>)}</select> of {resultPreview?.pageCount ?? source.pageCount}</label> : <p>First source page. Placement and layering are approximate; create the PDF to inspect the real result.</p>}</div><div className="watermark-preview__stage">{result ? resultPreview ? <div className="watermark-preview__page"><img src={resultPreview.image} alt={`Actual watermarked PDF, page ${previewPage}`} /></div> : <p role="status">{previewBusy ? 'Rendering the generated page…' : 'Preview unavailable. You can still download the PDF.'}</p> : <div className="watermark-preview__page"><img src={source.image} alt="First page of the original PDF" /><ApproximateOverlay options={options} preview={source} /></div>}</div>{previewError && <p className="watermark-preview__error" role="alert">{previewError}</p>}</div>

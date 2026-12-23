@@ -1,4 +1,4 @@
-"""Add a text watermark to each PDF page without changing the source file."""
+"""Add a text or image watermark to each PDF page without changing the source file."""
 
 import math
 from io import BytesIO
@@ -10,13 +10,15 @@ from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, Fl
 
 from ...shared.pdf_overlay import FONT_NAMES, pdf_literal, resource_dictionary, unique_name
 from ...shared.progress import ProgressReporter
+from ..edit_pdf.processing import _image_object
+from ..edit_pdf.validation import EditValidationError
 from .validation import WatermarkOptions, WatermarkValidationError
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError)
 WIDTH_FACTORS = {"helvetica": 0.52, "times": 0.49, "courier": 0.60}
 
 
-def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
+def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=None) -> None:
     crop = page.cropbox
     left, bottom = float(crop.left), float(crop.bottom)
     width, height = float(crop.width), float(crop.height)
@@ -44,6 +46,13 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
     }[page_rotation]
     radians = math.radians(options.rotation)
     cosine, sine = math.cos(radians), math.sin(radians)
+    if image:
+        pictures = resource_dictionary(page, "/XObject")
+        image_name = unique_name(pictures, "/PKWatermarkImage")
+        pictures[image_name] = image
+        shape = int(image.get_object()["/Height"]) / int(image.get_object()["/Width"])
+        image_width = display_width * min(options.image_size / 100, 0.3 if options.mosaic else 1)
+        image_width = min(image_width, display_height * (0.24 if options.mosaic else 1) / shape)
     font_resources = resource_dictionary(page, "/Font")
     font_name = unique_name(font_resources, "/PKWatermark")
     variant = int(options.bold) + 2 * int(options.italic)
@@ -62,6 +71,12 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions) -> None:
     parts = [(f"q\n{state_name} gs\n{a} {b} {c} {d} {tx:.3f} {ty:.3f} cm\n"
               f"{red:.4f} {green:.4f} {blue:.4f} rg\n").encode("ascii")]
     for x, y, alignment in placements:
+        if image:  # Its edge stays on the page where the text would start or end.
+            middle = {"left": max(display_width * 0.04 + image_width / 2, 0), "center": display_width / 2, "right": display_width * 0.96 - image_width / 2}[alignment] if not options.mosaic else x
+            level = y if options.mosaic else min(max(y, image_width * shape / 2 + display_height * 0.04), display_height * 0.96 - image_width * shape / 2) if image_width * shape < display_height * 0.92 else display_height / 2
+            parts.append((f"q\n{cosine:.6f} {sine:.6f} {-sine:.6f} {cosine:.6f} {middle:.3f} {level:.3f} cm\n"
+                          f"{image_width:.3f} 0 0 {image_width * shape:.3f} {-image_width / 2:.3f} {-image_width * shape / 2:.3f} cm\n{image_name} Do\nQ\n").encode("ascii"))
+            continue
         offset_x = {"left": 0, "center": -estimated_width / 2, "right": -estimated_width}[alignment]
         baseline = -font_size * 0.35
         parts.append((f"q\n{cosine:.6f} {sine:.6f} {-sine:.6f} {cosine:.6f} {x:.3f} {y:.3f} cm\n"
@@ -109,10 +124,11 @@ def watermark_document(path: Path, options: WatermarkOptions, progress: Progress
         writer = PdfWriter(clone_from=reader)
         if progress:
             progress.advance("Copying document")
+        image = _image_object(writer, options.image) if options.image else None
         for page in writer.pages:
             if progress:
                 progress.check()
-            _add_watermark(writer, page, options)
+            _add_watermark(writer, page, options, image)
             if progress:
                 progress.advance("Adding watermarks")
         if progress:
@@ -122,6 +138,8 @@ def watermark_document(path: Path, options: WatermarkOptions, progress: Progress
             progress.advance("Writing watermarked PDF")
     except WatermarkValidationError:
         raise
+    except EditValidationError as exc:
+        raise WatermarkValidationError(str(exc)) from exc
     except PDF_ERRORS as exc:
         raise WatermarkValidationError("The watermark could not be added. Choose another PDF and try again.") from exc
     finally:

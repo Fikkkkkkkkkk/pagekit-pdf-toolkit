@@ -863,7 +863,7 @@ class PdfToWordTest(unittest.TestCase):
         self.assertEqual(family("/ABCDEF+GothamPro-Bold"), "Arial")
         self.assertEqual(family("/BebasNeue"), "Arial Narrow")
         self.assertEqual(family("/TimesNewRomanPSMT"), "Times New Roman")
-        self.assertEqual(family("/Calibri-Light"), "Calibri")
+        self.assertEqual(family("/Calibri-Light"), "Calibri Light")
 
     def test_draws_vector_art_as_shapes_and_charts_as_pictures(self):
         response = self.upload(drawings_pdf())
@@ -1093,6 +1093,16 @@ class PdfToWordTest(unittest.TestCase):
         self.assertIn("No readable text", blank.json["error"])
 
     @unittest.skipUnless(ocr.available(), "Tesseract is not installed")
+    def test_bold_is_found_in_a_scan_that_is_half_bold(self):
+        from app.features.pdf_to_word import ocr
+
+        lines = [[(word, (0, 40 * row, 100, 40 * row + 20), 95, 40 * row + 18) for word in ("Several", "ordinary", "words")] for row in range(6)]
+        page = Image.new("RGB", (400, 300), "white")
+        with patch.object(ocr, "_ink", return_value=((255, 255, 255), (0, 0, 0))), patch.object(ocr, "_stroke", side_effect=lambda grey, box, paper: 9 if box[1] < 160 else 5):
+            self.assertEqual(ocr._styles(page, lines, 4)[2], [True] * 4 + [False] * 2)
+        with patch.object(ocr, "_ink", return_value=((255, 255, 255), (0, 0, 0))), patch.object(ocr, "_stroke", return_value=5):
+            self.assertEqual(ocr._styles(page, lines, 4)[2], [False] * 6)
+
     def test_reads_scanned_pages(self):
         words = "The faculty keeps every report for seven years"
         drawn = pdfium.PdfDocument(full_text_pdf(words))
@@ -1185,6 +1195,39 @@ class PdfToWordTest(unittest.TestCase):
         self.client.get("/api/health")
         self.assertFalse(stale.exists())
 
+
+class ArabicMarksTests(unittest.TestCase):
+    def test_marks_go_to_the_letter_they_belong_to(self):
+        from app.features.pdf_to_word.layout import _arabic_text
+        shadda, fatha, damma, kasra, sukun, tanwin = "\u0651", "\u064e", "\u064f", "\u0650", "\u0652", "\u064b"
+        for drawn, right in (
+            ("الله" + fatha + damma + shadda, "الل" + shadda + fatha + "ه" + damma),
+            ("لا" + fatha, "ل" + fatha + "ا"),
+            ("لإ" + kasra + sukun, "ل" + sukun + "إ" + kasra),
+            ("لا" + tanwin, "لا" + tanwin),
+            ("ب" + kasra + kasra, "ب" + kasra),
+        ):
+            with self.subTest(drawn=drawn):
+                self.assertEqual(_arabic_text(drawn), right)
+
+    def test_a_shape_without_a_letter_code_is_read(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
+        from app.features.pdf_to_word import ocr, prepare
+        writer = PdfWriter()
+        page, table = writer.add_blank_page(200, 200), DecodedStreamObject()
+        table.set_data(b"2 beginbfchar\n<0001> <0628>\n<0002> <0000>\nendbfchar")
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type0"), NameObject("/BaseFont"): NameObject("/Test"), NameObject("/Encoding"): NameObject("/Identity-H"), NameObject("/DescendantFonts"): ArrayObject(), NameObject("/ToUnicode"): writer._add_object(table)})
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})})
+        output = BytesIO()
+        writer.write(output)
+        for word, expected in (("لله", b"<0002> <064406440647>"), (None, b"<0002> <0000>")):
+            with self.subTest(word=word), patch.object(ocr, "available", return_value=True), patch.object(ocr, "read_arabic_shape", return_value=word):
+                reader = PdfReader(BytesIO(output.getvalue()))
+                prepare.name_letters(reader)
+                self.assertIn(expected, reader.pages[0]["/Resources"]["/Font"]["/F1"]["/ToUnicode"].get_data())
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,6 +87,8 @@ class _Editor:
     drop: Callable[[str, list, list], bool] | None = None
     # Set in a copy that shows part of a page elsewhere: tells whether an outline moves along. One around the whole page would cut the copy off.
     follows: Callable[[list], bool] | None = None
+    # Set to leave no sign of what is taken out: neither its width in the text, nor its words in the notes for screen readers.
+    traceless = False
 
     def __init__(self, writer: PdfWriter, boxes: list[dict], pushes: list[dict], marks: list[dict], samples: list[tuple]):
         self.writer, self.fonts, self.pushes, self.marks = writer, {}, pushes, marks
@@ -113,6 +115,13 @@ class _Editor:
         """The same matrix, but landing further down the page as it is shown."""
         return _times(_times(_times(matrix, place), (1, 0, 0, 1, 0, shift)), _inverse(place)) if shift and place[0] * place[3] != place[1] * place[2] else matrix
 
+    def _dropped(self, where: tuple, width: float, size: float, x: float, y: float) -> bool:
+        return self.drop is not None and self.drop("text", [x], [y])
+
+    def _other(self, pictures: DictionaryObject, name: str | None, place: tuple) -> NameObject | None:
+        """The name of a changed copy of a picture, to be shown instead of it."""
+        return None
+
     def _show(self, state: dict, parts: list, page: tuple) -> tuple[list, bool]:
         """Move past a piece of text. Returns it in parts that each move as one (shift, text matrix, letters), and whether anything changed."""
         font, size, stretch = state["font"], state["size"], state["stretch"]
@@ -137,7 +146,7 @@ class _Editor:
                     away = math.hypot(x - sample[0], y - sample[1])
                     if away < nearest:
                         self.samples[sample] = away, font
-                if index is None and not (self.drop and self.drop("text", [x], [y])):
+                if index is None and not self._dropped(where, width * size * stretch, size, x, y):
                     # Slanted words are a watermark behind the whole page.
                     shift = 0 if 0.1 < abs(where[1]) / (math.hypot(where[0], where[1]) or 1) < 0.99 else self._shift(x, y)
                     if shift != shown[-1][0]:
@@ -155,8 +164,11 @@ class _Editor:
                     if run:
                         shown[-1][2].append(ByteStringObject(run))
                         run = b""
-                    shown[-1][2].append(FloatObject(f"{-step / size * 1000:.3f}"))
+                    if not self.traceless:
+                        shown[-1][2].append(FloatObject(f"{-step / size * 1000:.3f}"))
                 state["text"] = _times((1, 0, 0, 1, step * stretch, 0), state["text"])
+                if self.traceless and not run:
+                    shown.append([shown[-1][0], state["text"], ArrayObject()])
             if run:
                 shown[-1][2].append(ByteStringObject(run))
                 run = b""
@@ -260,6 +272,8 @@ class _Editor:
                 operands, operator = [], b"n"
             if self.follows and operator in MARKED:
                 continue
+            if self.traceless and operator in (b"BDC", b"DP") and operands[0] != "/OC":
+                operands, operator, changed = operands[:1], b"BMC" if operator == b"BDC" else b"MP", True
             if operator == b"q":
                 saved.append(dict(state))
             elif operator == b"Q":
@@ -305,7 +319,9 @@ class _Editor:
                 shown, differs = self._show(state, operands[0] if operator == b"TJ" else [operands[-1]], page)
                 changed = changed or differs
                 for shift, matrix, letters in shown:
-                    if self.pushes and (placed or shift != before):
+                    if self.traceless and all(isinstance(part, FloatObject) for part in letters):
+                        continue
+                    if self.pushes and (placed or shift != before or self.traceless):
                         result.append(([FloatObject(f"{value:.6f}") for value in self._moved(matrix, _times(state["page"], page), shift)], b"Tm"))
                     placed, before = False, shift
                     result.append(([letters], b"TJ"))
@@ -350,6 +366,10 @@ class _Editor:
                 if form.get("/Subtype") == "/Image" and self.drop and self.drop("picture", *self._corners(_times(state["page"], page))):
                     changed = True
                     continue
+                if form.get("/Subtype") == "/Image":
+                    other = self._other(forms, operands[0] if operator == b"Do" else None, _times(state["page"], page))
+                    if other:
+                        operands, changed = [other], True
                 if form.get("/Subtype") == "/Image" and self.pushes:
                     place = _times(state["page"], page)
                     shift = self._picture_shift(place)

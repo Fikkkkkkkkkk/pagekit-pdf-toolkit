@@ -6,6 +6,10 @@ export async function watermarkPdf(file: File, options: WatermarkOptions,
   progress: PdfProgressCallbacks, signal: AbortSignal): Promise<Blob> {
   const body = new FormData()
   body.append('file', file)
+  if (options.kind === 'image' && options.image) {
+    body.append('image', options.image.file)
+    body.append('image_size', String(options.imageSize))
+  }
   body.append('text', options.text)
   body.append('position', options.position)
   body.append('rotation', String(options.rotation))

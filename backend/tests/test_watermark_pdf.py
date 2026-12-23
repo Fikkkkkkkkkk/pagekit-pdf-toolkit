@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pypdfium2 as pdfium
+from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
@@ -119,6 +121,30 @@ class WatermarkPdfTest(unittest.TestCase):
         over_streams = PdfReader(io.BytesIO(over.data)).pages[0]["/Contents"].get_object()
         self.assertIn(b"0 0 m 10 10 l S", over_streams[0].get_object().get_data())
         self.assertEqual(over_streams[1].get_object().get_data().count(b" Tj"), 1)
+
+    def test_image_watermark_is_placed_with_its_size_and_see_through_parts(self):
+        def image(size=(40, 20), kind="PNG"):
+            data = io.BytesIO()
+            picture = Image.new("RGBA", size, (200, 0, 0, 255))
+            picture.paste((0, 0, 0, 0), (0, 0, size[0] // 2, size[1]))
+            (picture if kind == "PNG" else picture.convert("RGB")).save(data, kind)
+            return data.getvalue()
+
+        writer, source = PdfWriter(), io.BytesIO()
+        for _ in range(2):
+            writer.add_blank_page(400, 400)
+        writer.write(source)
+        response = self.upload(source.getvalue(), text="", rotation="0", opacity="100", image=(io.BytesIO(image()), "logo.png"), image_size="50")
+        self.assertEqual(response.status_code, 200)
+        document = pdfium.PdfDocument(response.data)
+        for page in document:
+            picture = page.render(scale=1).to_pil().convert("RGB")
+            # 200 by 100 points in the middle, and only the right half is painted.
+            self.assertEqual([picture.getpixel(at) for at in ((290, 200), (110, 200), (310, 200), (290, 260))], [(200, 0, 0)] + [(255, 255, 255)] * 3)
+        document.close()
+        self.assertEqual(self.upload(source.getvalue(), image=(io.BytesIO(image((30, 900), "JPEG")), "logo.jpg"), mosaic="true").status_code, 200)
+        for content, size, message in ((b"words", "40", "PNG or JPG"), (image()[:60], "40", "cannot be read"), (image(), "0", "5% to 100%"), (b"", "40", "empty")):
+            self.assertIn(message, self.upload(source.getvalue(), image=(io.BytesIO(content), "a.png"), image_size=size).json["error"])
 
     def test_stale_cleanup_at_startup_and_later_request(self):
         storage.TEMP_ROOT.mkdir(parents=True)

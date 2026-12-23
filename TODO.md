@@ -7,7 +7,12 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ## Up next
 
-- [ ] Agree on the next goal: a later-milestone tool, cleanup, or deployment preparation.
+Nothing is scheduled. The remaining tools below wait for the user.
+
+### Needs the user's permission
+- [ ] AI PDF summarizer and Translate PDF: need an AI or translation service (or a large model on the server), with its cost and with documents leaving PageKit.
+- [ ] HTML/webpage to PDF: needs a browser program on the server, and rules for which addresses it may open.
+- [ ] PDF to PDF/A: needs a program that can embed missing fonts, and a checker for the result.
 
 ## Backlog
 
@@ -21,6 +26,19 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 - [ ] Compare with iLovePDF's Word to PDF (needs a PDF made by the user on iLovePDF).
 - [ ] Try more real student files, above all with Arabic: text without a named Arabic font gets another font than in Word.
 - [ ] Files with hundreds of floating text boxes take half a minute or more. Try ONLYOFFICE's converter if such files are common.
+
+### Tools added on 2026-12-23
+- [ ] Compare with iLovePDF's results for the same files (needs files converted by the user on iLovePDF).
+- [ ] PDF to PowerPoint: small words on drawings can sit a little off.
+- [ ] PDF forms: calculations, and moving a field to another page.
+- [ ] Open a new form and a redacted PDF in Adobe Acrobat. Their structure passed a strict check with pypdf.
+- [ ] Redact PDF and PDF forms: try **Draw with finger** on a real phone. Tested with made-up touches in a phone-sized window.
+- [ ] PDF to Word on the guide: 92.5% of the visible words within 8 points of their place, iLovePDF 94.1%. PDF to PowerPoint: 93.1%.
+- [ ] Compare the new tools with iLovePDF's results, once the user has put them in `local-test-files/ilovepdf-test-output/`.
+- [ ] Watermark PDF: text in Arabic and other scripts (an image works).
+- [ ] Several files at once for Compress, Protect, and the other tools with their own page.
+- [ ] Try real student files. The PowerPoint and Excel samples so far were made for the test.
+- [ ] OCR and scans in PDF to Word: labels next to braces, and accents on transliterated letters. In scanned Word files: arrows on long vertical lines, words mixed with formulas (kept as pictures), and bold for only part of a line.
 
 ### PDF to Word fidelity
 - [ ] Test real papers, forms, invoices, and phone or scanner scans. Extra layouts and scans so far were made for the test.
@@ -39,6 +57,17 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 
 ## Done
 
+- [x] 2026-12-23: Scans in PDF to Word: bold headings, ticks, running titles, page numbers, small labels, and Arabic table columns come out right (words found on eight hard pages: 93.1% to 97.8%); OCR reads words that touch an arrow and turns fewer quoted Latin letters into Arabic (at the user's request).
+- [x] 2026-12-23: OCR leaves out tick marks and stray Arabic guesses, corrects nearly certain words (Academie), and reads m²g⁻¹ under a table line (at the user's request).
+- [x] 2026-12-23: OCR reads tiny labels ("5 cm"), formulas with a raised minus, and single Arabic letters in quotes, and keeps short, tall Arabic words (at the user's request).
+- [x] 2026-12-23: Arabic with vowel marks in PDF to Word and PDF to PowerPoint (a word was missing and marks sat on the wrong letter), and OCR of joined small words and simple formulas (at the user's request).
+- [x] 2026-12-23: PDF to PowerPoint puts text closer to its place, and OCR reads list letters and no longer takes bullets for letters (at the user's request). Word to PDF adding pages was looked into: it happens only with an unusual file made by iLovePDF; PageKit's own Word files keep their page count.
+- [x] 2026-12-23: A temporary folder that is still in use no longer breaks a request (found while measuring the new tools).
+- [x] 2026-12-23: Draw boxes with a finger in Redact PDF and PDF forms.
+- [x] 2026-12-23: PDF to PowerPoint, PDF to Excel, Repair PDF, Redact PDF, Compare two PDFs, PDF forms, taking pictures out of a PDF, image watermarks, and several files at once (at the user's request).
+- [x] 2026-12-23: OCR for tables, single letters, pale and sideways text, and Arabic; PDF to Markdown headings, tables, and Arabic letters (at the user's request).
+- [x] 2026-12-23: PowerPoint to PDF, Excel to PDF, PDF to Markdown, and OCR for scanned PDFs (at the user's request).
+- [x] 2026-12-23: Word to PDF keeps charts. They came out as an "OLE" sign.
 - [x] 2026-12-23: Word to PDF: LibreOffice opens when the page is visited and closes when idle (at the user's request).
 - [x] 2026-12-23: Word to PDF with LibreOffice on the server (at the user's request).
 - [x] 2026-12-23: Edit PDF: header and footer on new pages, page numbers and table of contents, form totals, and scans read ahead (at the user's request).

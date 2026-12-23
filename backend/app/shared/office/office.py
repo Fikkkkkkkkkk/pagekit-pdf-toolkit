@@ -9,18 +9,18 @@ from pathlib import Path
 from secrets import token_hex
 from threading import Event, Lock, Thread
 
-from .storage import request_directory
+from ..storage import request_directory
 
 IDLE_SECONDS = 5 * 60
 KEEPER = Path(__file__).with_name("keeper.py")
 PLACES = (r"C:\Program Files\LibreOffice\program\soffice.exe", "/usr/bin/soffice", "/usr/lib/libreoffice/program/soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice")
 
 # A profile of its own for every document: several can run at once, and nothing of one is left for the next.
+# DisableActiveContent is not set: it blocks charts too. Files inside the document are emptied in validation.py instead.
 SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
 <item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>
 </oor:items>
@@ -67,24 +67,15 @@ class Office:
                 self.ending.set()
                 process.stdin.close()
                 process.wait()
-                self._delete(folder)
 
-    @staticmethod
-    def _delete(folder: Path) -> None:
-        for _ in range(50):  # Windows keeps a file of a program that was just ended for a moment.
-            shutil.rmtree(folder, ignore_errors=True)
-            if not folder.exists():
-                return
-            time.sleep(0.1)
-
-    def convert(self, source: Path, directory: Path, check) -> None:
+    def convert(self, source: Path, directory: Path, pdf_filter: str, check) -> None:
         """Write the PDF beside the document. `check` is called all the time and stops the work by raising an error."""
         while not self.ready.wait(0.05) and not self.ending.is_set():
             check()
         if self.ending.is_set():
             return
         # A second LibreOffice with the same profile only hands the document to the open one, and ends when the PDF is there.
-        process = self._start(directory, "--convert-to", "pdf:writer_pdf_Export", "--outdir", str(directory), str(source))
+        process = self._start(directory, "--convert-to", f"pdf:{pdf_filter}", "--outdir", str(directory), str(source))
         try:
             while process.poll() is None:
                 check()

@@ -6,6 +6,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image
+from pypdf import PdfWriter
 
 from app import create_app
 
@@ -52,6 +53,32 @@ class PdfToJpgTest(unittest.TestCase):
             self.assertIn("25 MB", self.upload([valid]).json["error"])
         with patch("app.features.pdf_to_jpg.validation.MAX_TOTAL_BYTES", 10):
             self.assertIn("100 MB", self.upload([valid]).json["error"])
+
+    def test_pictures_inside_a_pdf_are_saved_once(self):
+        photo, logo = Image.effect_noise((200, 120), 80), Image.new("RGB", (40, 40), "red")
+        pages = []
+        for picture in (photo, logo, logo, Image.new("RGB", (5, 5))):
+            output = io.BytesIO()
+            picture.save(output, "PDF")
+            pages.append(output)
+        writer = PdfWriter()
+        for page in pages:
+            writer.append(page)
+        output = io.BytesIO()
+        writer.write(output)
+        response = self.client.post("/api/pdf-to-jpg/images", data={"file": (io.BytesIO(output.getvalue()), "a.pdf")})
+        self.assertEqual(response.mimetype, "application/zip")
+        with ZipFile(io.BytesIO(response.data)) as zipped:
+            self.assertEqual(zipped.namelist(), ["page-001-image-01.jpg", "page-002-image-01.jpg"])
+            self.assertEqual(Image.open(io.BytesIO(zipped.read("page-001-image-01.jpg"))).size, (200, 120))
+
+    def test_no_pictures(self):
+        writer, output = PdfWriter(), io.BytesIO()
+        writer.add_blank_page(100, 100)
+        writer.write(output)
+        response = self.client.post("/api/pdf-to-jpg/images", data={"file": (io.BytesIO(output.getvalue()), "a.pdf")})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("no pictures", response.json["error"])
 
 
 if __name__ == "__main__":

@@ -15,8 +15,10 @@ from PIL import Image
 from pypdf import PdfReader
 
 from app import create_app
-from app.features.word_to_pdf import office, processing, storage, validation
-from app.features.word_to_pdf.office import find_office
+from app.features.word_to_pdf.routes import WORD
+from app.shared import storage
+from app.shared.office import office, processing, validation
+from app.shared.office.office import find_office
 
 RELATION = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -81,6 +83,19 @@ class WordToPdfTests(WordToPdfCase):
     def test_refuses_a_file_that_unpacks_to_far_more(self):
         with patch.object(processing, "find_office", return_value="soffice"), patch.object(validation, "MAX_PART_BYTES", 1_000_000):
             self.assert_refused(rewrite(word_file(), lambda parts: parts.update({"word/media/big.bin": bytes(2_000_000)})), "once it is unpacked")
+
+    def test_files_inside_the_file_are_not_passed_on(self):
+        def chunk(parts):
+            parts["word/document.xml"] = parts["word/document.xml"].replace(b"<w:sectPr", b'<w:altChunk r:id="a"/><w:sectPr', 1)
+        with patch.object(processing, "find_office", return_value="soffice"):
+            self.assert_refused(rewrite(word_file(), chunk), "another file inside")
+        inside = {"word/embeddings/a.bin": b"anything", "word/media/a.png": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1ole", "word/b.dat": word_file(), "word/media/b.png": b"\x89PNG"}
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "a", Path(folder) / "b"
+            source.write_bytes(rewrite(word_file(), lambda parts: parts.update(inside)))
+            validation.clean_document(source, target, WORD)
+            with zipfile.ZipFile(target) as cleaned:
+                self.assertEqual([len(cleaned.read(name)) for name in inside], [0, 0, 0, 4])
 
     def test_links_to_other_places_are_taken_out_and_clickable_ones_kept(self):
         def links(*entries):
@@ -165,10 +180,7 @@ class ConversionTests(WordToPdfCase):
             for number, target in enumerate((f"{address}/picture.png", secret.as_uri())):
                 parts[links] = parts[links].replace(b"</Relationships>", f'<Relationship Id="out{number}" Type="{RELATION}/image" Target="{target}" TargetMode="External"/></Relationships>'.encode())
             parts[links] = parts[links].replace(b"</Relationships>", (
-                f'<Relationship Id="web" Type="{RELATION}/aFChunk" Target="chunk.html"/>'
                 f'<Relationship Id="tpl" Type="{RELATION}/attachedTemplate" Target="{address}/template.dotm" TargetMode="External"/></Relationships>').encode())
-            parts["word/chunk.html"] = f'<html><body>chunk<img src="{address}/chunk.png"><img src="{secret.as_uri()}"></body></html>'.encode()
-            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(b"</Types>", b'<Default Extension="html" ContentType="text/html"/></Types>')
             body = parts["word/document.xml"]
             drawing = body[body.index(b"<w:drawing>"):body.index(b"</w:drawing>") + 12]
             used = drawing[drawing.index(b'r:embed="'):].split(b'"')[1]
@@ -176,7 +188,6 @@ class ConversionTests(WordToPdfCase):
             extra += "".join(field.format(text) for text in (
                 f'INCLUDEPICTURE "{address}/field.png" \\d', f'INCLUDEPICTURE "{secret.as_posix()}" \\d', f'INCLUDETEXT "{address}/text.docx"',
                 f'DDEAUTO soffice "{secret.as_posix()}" "A1"', f'LINK Word.Document.12 "{address}/link.docx" "" \\a')).encode()
-            extra += b'<w:altChunk r:id="web"/>'
             at = body.rindex(b"<w:sectPr")
             parts["word/document.xml"] = body[:at] + extra + body[at:]
             self.assertTrue(image)

@@ -1,4 +1,4 @@
-import type { Preview } from './types'
+export type Preview = { count: number; pages: string[] }
 
 export const PREVIEW_PAGES = 20
 

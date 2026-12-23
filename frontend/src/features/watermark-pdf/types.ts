@@ -4,6 +4,10 @@ export type WatermarkPosition =
   | 'bottom-left' | 'bottom-center' | 'bottom-right'
 
 export type WatermarkOptions = {
+  kind: 'text' | 'image'
+  image: { file: File; url: string; shape: number } | null
+  /** Percent of the page width. */
+  imageSize: number
   text: string
   position: WatermarkPosition
   rotation: number

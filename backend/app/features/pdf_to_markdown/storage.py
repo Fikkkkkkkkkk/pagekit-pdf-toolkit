@@ -1,4 +1,4 @@
-"""Private temporary storage for Word to PDF requests."""
+"""Private temporary storage for PDF to Markdown requests."""
 
 import shutil
 import tempfile
@@ -9,7 +9,7 @@ from threading import Lock
 from typing import Iterator
 
 RETENTION_SECONDS = 15 * 60
-TEMP_ROOT = Path(__file__).resolve().parents[3] / "tmp" / "word_to_pdf"
+TEMP_ROOT = Path(__file__).resolve().parents[3] / "tmp" / "pdf_to_markdown"
 _active_requests: set[Path] = set()
 _active_lock = Lock()
 

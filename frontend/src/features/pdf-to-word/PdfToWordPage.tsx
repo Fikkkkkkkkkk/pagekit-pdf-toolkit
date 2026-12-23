@@ -4,7 +4,7 @@ import { PdfProgress } from '../../shared/components/PdfProgress'
 import { usePdfProgress } from '../../shared/components/usePdfProgress'
 import { convertPdfToWord } from './api'
 import type { WordResult } from './types'
-import './pdf-to-word.css'
+import '../../shared/styles/file-tool.css'
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 

@@ -13,6 +13,7 @@ from . import ocr
 from .validation import WordConversionError
 
 READERS = 4  # Scanned pages read at the same time, each by its own Tesseract process.
+MAX_UNNAMED = 20  # Shapes without a letter code read per font.
 MAX_SCAN_PIXELS = 4000  # The longest side a page is drawn at for reading.
 
 
@@ -76,6 +77,45 @@ def _turn_annotations(page) -> None:
             values = [float(value) for value in annotation.get(key) or []]
             if len(values) >= 4:
                 annotation[NameObject(key)] = ArrayObject([FloatObject(value) for x, y in zip(values[::2], values[1::2]) for value in turn(x, y)])
+
+
+def name_letters(reader: PdfReader) -> None:
+    """Some joined Arabic shapes, such as لله, have no letter code, so the PDF gives none and the word would vanish.
+
+    Each is drawn by itself, without the vowel marks around it, and read. Only a certain answer is written into the font's letter table."""
+    if not ocr.available():
+        return
+    seen = set()
+    for page in reader.pages:
+        # shortcut: fonts used only inside a form are not looked at, add them when such a file turns up.
+        for reference in (page.get("/Resources", {}).get("/Font") or {}).values():
+            font = reference.get_object()
+            if id(font) in seen or font.get("/Encoding") != "/Identity-H" or "/ToUnicode" not in font:
+                continue
+            seen.add(id(font))
+            table = font["/ToUnicode"].get_data()
+            codes = [code for code in re.findall(rb"<([0-9A-Fa-f]{4})>\s*<0000>", table) if int(code, 16)][:MAX_UNNAMED]
+            if not codes or not re.search(rb">\s*<(?:06|F[BCE])[0-9A-Fa-f]{2}>", table):
+                continue
+            sheet = PdfWriter()
+            for code in codes:
+                blank, look = sheet.add_blank_page(40, 30), DecodedStreamObject()
+                look.set_data(b"BT /F 12 Tf 12 12 Td <" + code + b"> Tj ET")
+                blank[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F"): font.clone(sheet)})})
+                blank[NameObject("/Contents")] = sheet._add_object(look)
+            output = BytesIO()
+            sheet.write(output)
+            drawn = pdfium.PdfDocument(output.getvalue())
+            try:
+                words = [ocr.read_arabic_shape([page.render(scale=dpi / 72).to_pil().convert("L") for dpi in (ocr.DPI, 200)]) for page in drawn]
+            finally:
+                drawn.close()
+            for code, word in zip(codes, words):
+                if word:
+                    table = re.sub(rb"<" + code + rb">(\s*)<0000>", lambda match: b"<" + code + b">" + match[1] + b"<" + word.encode("utf-16-be").hex().encode() + b">", table)
+            named = DecodedStreamObject()
+            named.set_data(table)
+            font[NameObject("/ToUnicode")] = named
 
 
 def _has_fields(page) -> bool:

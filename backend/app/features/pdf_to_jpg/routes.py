@@ -2,11 +2,13 @@
 
 from flask import Blueprint, jsonify, request, send_file
 
+from ...shared.pdf_tool import pdf_tool_blueprint
 from ...shared.progress import progress_for_request
-from .processing import package_pages
+from .processing import extract_pictures, package_pages
 from .validation import PdfToJpgValidationError
 
 pdf_to_jpg_blueprint = Blueprint("pdf_to_jpg", __name__)
+pdf_pictures_blueprint = pdf_tool_blueprint("pdf-to-jpg/images", lambda source, _form, progress: extract_pictures(source, progress), "PageKit-images-{}.zip", "application/zip")
 
 
 @pdf_to_jpg_blueprint.post("/api/pdf-to-jpg")

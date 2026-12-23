@@ -20,7 +20,7 @@ from .features.organize_pages.routes import organize_pages_blueprint
 from .features.organize_pages.storage import cleanup_stale_requests as cleanup_stale_organize_requests
 from .features.pdf_to_word.routes import pdf_to_word_blueprint
 from .features.pdf_to_word.storage import cleanup_stale_requests as cleanup_stale_word_requests
-from .features.pdf_to_jpg.routes import pdf_to_jpg_blueprint
+from .features.pdf_to_jpg.routes import pdf_pictures_blueprint, pdf_to_jpg_blueprint
 from .features.protect_pdf.routes import protect_pdf_blueprint
 from .features.protect_pdf.storage import cleanup_stale_requests as cleanup_stale_protect_requests
 from .features.rotate_pdf.routes import rotate_pdf_blueprint
@@ -34,7 +34,19 @@ from .features.unlock_pdf.storage import cleanup_stale_requests as cleanup_stale
 from .features.watermark_pdf.routes import watermark_pdf_blueprint
 from .features.watermark_pdf.storage import cleanup_stale_requests as cleanup_stale_watermark_requests
 from .features.word_to_pdf.routes import word_to_pdf_blueprint
-from .features.word_to_pdf.storage import cleanup_stale_requests as cleanup_stale_word_to_pdf_requests
+from .features.powerpoint_to_pdf.routes import powerpoint_to_pdf_blueprint
+from .features.excel_to_pdf.routes import excel_to_pdf_blueprint
+from .features.ocr_pdf.routes import ocr_pdf_blueprint
+from .features.ocr_pdf.storage import cleanup_stale_requests as cleanup_stale_ocr_requests
+from .features.pdf_to_markdown.routes import pdf_to_markdown_blueprint
+from .features.pdf_to_markdown.storage import cleanup_stale_requests as cleanup_stale_markdown_requests
+from .features.repair_pdf.routes import repair_pdf_blueprint
+from .features.pdf_to_excel.routes import pdf_to_excel_blueprint
+from .features.pdf_to_powerpoint.routes import pdf_to_powerpoint_blueprint
+from .features.compare_pdf.routes import compare_pdf_blueprint
+from .features.pdf_forms.routes import pdf_forms_blueprint, pdf_forms_read_blueprint
+from .features.redact_pdf.routes import redact_find_blueprint, redact_pdf_blueprint
+from .shared.storage import cleanup_stale_requests as cleanup_stale_shared_requests
 
 
 def create_app() -> Flask:
@@ -54,7 +66,9 @@ def create_app() -> Flask:
     cleanup_stale_split_requests()
     cleanup_stale_unlock_requests()
     cleanup_stale_watermark_requests()
-    cleanup_stale_word_to_pdf_requests()
+    cleanup_stale_shared_requests()
+    cleanup_stale_ocr_requests()
+    cleanup_stale_markdown_requests()
     app.register_blueprint(add_page_numbers_blueprint)
     app.register_blueprint(compress_pdf_blueprint)
     app.register_blueprint(crop_pdf_blueprint)
@@ -64,6 +78,15 @@ def create_app() -> Flask:
     app.register_blueprint(organize_pages_blueprint)
     app.register_blueprint(pdf_to_word_blueprint)
     app.register_blueprint(pdf_to_jpg_blueprint)
+    app.register_blueprint(pdf_pictures_blueprint)
+    app.register_blueprint(repair_pdf_blueprint)
+    app.register_blueprint(compare_pdf_blueprint)
+    app.register_blueprint(pdf_forms_blueprint)
+    app.register_blueprint(pdf_forms_read_blueprint)
+    app.register_blueprint(redact_pdf_blueprint)
+    app.register_blueprint(redact_find_blueprint)
+    app.register_blueprint(pdf_to_powerpoint_blueprint)
+    app.register_blueprint(pdf_to_excel_blueprint)
     app.register_blueprint(protect_pdf_blueprint)
     app.register_blueprint(rotate_pdf_blueprint)
     app.register_blueprint(sign_pdf_blueprint)
@@ -71,6 +94,10 @@ def create_app() -> Flask:
     app.register_blueprint(unlock_pdf_blueprint)
     app.register_blueprint(watermark_pdf_blueprint)
     app.register_blueprint(word_to_pdf_blueprint)
+    app.register_blueprint(powerpoint_to_pdf_blueprint)
+    app.register_blueprint(excel_to_pdf_blueprint)
+    app.register_blueprint(ocr_pdf_blueprint)
+    app.register_blueprint(pdf_to_markdown_blueprint)
     app.register_blueprint(progress_blueprint)
 
     @app.errorhandler(ProgressCancelled)
@@ -93,7 +120,9 @@ def create_app() -> Flask:
         cleanup_stale_split_requests()
         cleanup_stale_unlock_requests()
         cleanup_stale_watermark_requests()
-        cleanup_stale_word_to_pdf_requests()
+        cleanup_stale_shared_requests()
+        cleanup_stale_ocr_requests()
+        cleanup_stale_markdown_requests()
 
     @app.get("/api/health")
     def health():
@@ -115,7 +144,7 @@ def create_app() -> Flask:
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/sign-pdf":
             return jsonify(error="The upload is too large. Choose a PDF up to 25 MB and a signature image up to 10 MB."), 413
-        if request.path == "/api/pdf-to-word":
+        if request.path in ("/api/pdf-to-word", "/api/ocr-pdf", "/api/pdf-to-markdown", "/api/pdf-to-jpg/images", "/api/repair-pdf", "/api/compare-pdf", "/api/pdf-forms", "/api/pdf-forms/read", "/api/redact-pdf", "/api/redact-pdf/find", "/api/pdf-to-powerpoint", "/api/pdf-to-excel"):
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/pdf-to-jpg":
             return jsonify(error="The converted images exceed the 100 MB upload limit. Try a lower JPG quality."), 413
@@ -125,8 +154,9 @@ def create_app() -> Flask:
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/watermark-pdf":
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
-        if request.path == "/api/word-to-pdf":
-            return jsonify(error="The Word file is too large. Choose a file up to 25 MB."), 413
+        for tool, name in (("word", "Word"), ("powerpoint", "PowerPoint"), ("excel", "Excel")):
+            if request.path == f"/api/{tool}-to-pdf":
+                return jsonify(error=f"The {name} file is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/organize-pages":
             return jsonify(error="The upload is too large. Choose PDFs up to 25 MB each."), 413
         if request.path == "/api/split-pdf":
