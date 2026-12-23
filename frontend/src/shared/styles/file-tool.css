@@ -29,3 +29,4 @@
 .word-choice label:focus-within{outline:2px solid #5964a8;outline-offset:1px}
 html[data-theme=dark] .page-boxes__page{filter:invert(1) hue-rotate(180deg)}html[data-theme=dark] .page-boxes__page img{filter:none}
 .word-choice .tool-note{margin:14px 0 8px}
+.tool-fields{flex:1 1 100%;min-width:0;border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 18px}.tool-fields legend{padding:0;margin-bottom:8px;font-size:13px;font-weight:700}.tool-fields .tool-check{overflow-wrap:anywhere;font-weight:400}

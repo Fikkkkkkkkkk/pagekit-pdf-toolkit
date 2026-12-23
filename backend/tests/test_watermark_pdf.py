@@ -75,7 +75,7 @@ class WatermarkPdfTest(unittest.TestCase):
         original = sample_pdf()
         cases = [
             ({"text": " "}, "Enter text"),
-            ({"text": "\u6c34"}, "Western European"),
+            ({"text": "\u0939\u093f"}, "not in PageKit's fonts"),
             ({"position": "sideways"}, "position"),
             ({"rotation": "181"}, "rotation"),
             ({"color": "red"}, "color"),
@@ -98,6 +98,27 @@ class WatermarkPdfTest(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("25 MB", response.json["error"])
         self.assertEqual(list(storage.TEMP_ROOT.iterdir()), [])
+
+    def test_only_the_chosen_pages(self):
+        result = self.upload(sample_pdf(), text="DRAFT", first_page="2")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(["DRAFT" in page.extract_text() for page in PdfReader(io.BytesIO(result.data)).pages], [False, True])
+        self.assertIn("only 2 pages", self.upload(sample_pdf(), first_page="3").json["error"])
+        self.assertIn("comes after", self.upload(sample_pdf(), first_page="2", last_page="1").json["error"])
+
+    def test_arabic_is_joined_fits_the_page_and_can_be_searched(self):
+        text = "\u0645\u0633\u0648\u062f\u0629"
+        result = self.upload(sample_pdf(), text=text, rotation="0", opacity="100")
+        self.assertEqual(result.status_code, 200)
+        document = pdfium.PdfDocument(result.data)
+        self.assertEqual([page.get_textpage().get_text_range().strip() for page in document], [text, text])
+        document.close()
+        fonts = [font.get_object() for page in PdfReader(io.BytesIO(result.data)).pages for font in page["/Resources"]["/Font"].values()]
+        self.assertEqual({font["/Subtype"] for font in fonts}, {"/Type0"})
+        long = pdfium.PdfDocument(self.upload(sample_pdf(), text=(text + " ") * 13, rotation="0", opacity="100", font_size="72").data)
+        left, _, right, _ = Image.eval(long[0].render(scale=1).to_pil().convert("L").crop((0, 100, 300, 300)), lambda value: 255 - value).getbbox()
+        long.close()
+        self.assertTrue(20 < left < 40 and 260 < right < 280, (left, right))
 
     def test_style_mosaic_and_layer_order(self):
         original = sample_pdf()

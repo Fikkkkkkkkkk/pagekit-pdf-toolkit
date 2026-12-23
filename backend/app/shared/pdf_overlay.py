@@ -1,5 +1,6 @@
 """Small pieces shared by the tools that draw over PDF pages (Watermark, Sign, Edit)."""
 
+import re
 import zlib
 
 from pypdf import PdfWriter
@@ -10,6 +11,18 @@ FONT_NAMES = {
     "times": ("Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"),
     "courier": ("Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"),
 }
+
+
+def page_range(first: str, last: str, count: int) -> range:
+    """The chosen pages, counted from 0. Nothing means from the start, or to the end, and a last page past the end is the end."""
+    if any(raw and not re.fullmatch(r"[1-9][0-9]{0,5}", raw) for raw in (first, last)):
+        raise ValueError("Choose page numbers from 1.")
+    start, end = int(first or 1), int(last or count)
+    if start > count:
+        raise ValueError(f"This PDF has only {count} {'page' if count == 1 else 'pages'}. Choose an earlier first page.")
+    if start > end:
+        raise ValueError("The first page to use comes after the last one. Turn them around.")
+    return range(start - 1, min(end, count))
 
 
 def pdf_literal(text: str) -> bytes:

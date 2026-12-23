@@ -30,6 +30,7 @@ def watermark_pdf():
                                    request.form.get("italic", "false"), request.form.get("underline", "false"),
                                    request.form.get("mosaic", "false"), request.form.get("layer", "over"),
                                    Path("image") if images else None, request.form.get("image_size", "40"))
+        options = replace(options, first_page=request.form.get("first_page", ""), last_page=request.form.get("last_page", ""))
         with request_directory() as directory:
             path = directory / "source.pdf"
             save_validated_pdf(uploads[0], path)

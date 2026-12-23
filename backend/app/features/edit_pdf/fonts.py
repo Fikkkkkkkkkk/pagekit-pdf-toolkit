@@ -274,8 +274,8 @@ def choose(font: str, bold: bool, italic: bool, text: str, named: str | None = N
         if face is not None and face.missing(text) is None:
             return face
     if lacking:
-        raise EditValidationError(f"The character “{lacking}” is not in the fonts of this computer. Remove it, or add it as an image.")
-    raise EditValidationError("This computer does not have the font needed for that language. Use Western letters, or add the words as an image.")
+        raise EditValidationError(f"The character “{lacking}” is not in PageKit's fonts. Remove it, or add it as an image.")
+    raise EditValidationError("PageKit does not have the font needed for that language. Use Western letters, or add the words as an image.")
 
 
 def right_to_left(line: str) -> bool:

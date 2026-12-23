@@ -22,5 +22,7 @@ export async function watermarkPdf(file: File, options: WatermarkOptions,
   body.append('underline', String(options.underline))
   body.append('mosaic', String(options.mosaic))
   body.append('layer', options.layer)
+  body.append('first_page', options.firstPage)
+  body.append('last_page', options.lastPage)
   return (await postPdfWithProgress('/api/watermark-pdf', body, progress, signal)).blob
 }

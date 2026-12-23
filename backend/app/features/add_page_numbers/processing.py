@@ -1,23 +1,24 @@
 """Overlay sequential page numbers without moving or removing source content."""
 
+import re
 from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
+from pypdf._codecs.core_font_metrics import CORE_FONT_METRICS
 from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
 
+from ...shared.pdf_overlay import FONT_NAMES, pdf_literal
 from ...shared.progress import ProgressReporter
 
-from .validation import PageNumberValidationError, validate_options
+from .validation import NumberOptions, PageNumberValidationError, validate_options
 
 PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError)
-FONT_SIZE = 10
-MARGIN = 24
 
 
-def _add_number(writer: PdfWriter, page, value: int, position: str) -> None:
-    """Append a Helvetica text stream, mapping visible placement through /Rotate."""
+def _add_number(writer: PdfWriter, page, index: int, options: NumberOptions) -> None:
+    """Append a text stream, mapping visible placement through /Rotate."""
     crop = page.cropbox
     left, bottom = float(crop.left), float(crop.bottom)
     width, height = float(crop.width), float(crop.height)
@@ -25,12 +26,19 @@ def _add_number(writer: PdfWriter, page, value: int, position: str) -> None:
     if rotation not in (0, 90, 180, 270):
         raise PageNumberValidationError("A page has an unsupported rotation. Rotate it to a 90-degree step first.")
     display_width, display_height = (height, width) if rotation in (90, 270) else (width, height)
-    label = str(value)
-    text_width = len(label) * FONT_SIZE * 0.556  # Standard Helvetica digits are 556 units wide.
-    edge = min(MARGIN, display_width / 10, display_height / 10)
-    vertical, horizontal = position.split("-")
+    last = options.start + len(options.pages) - 1
+    label = re.sub(r"\{[np]\}", lambda part: str(options.start + index if part[0] == "{n}" else last), options.text)
+    font, size = FONT_NAMES[options.font][0], options.size
+    widths = CORE_FONT_METRICS[font].character_widths
+    units = sum(widths.get(char, widths.get("default", 556)) for char in label) / 1000
+    edge = min(options.margin, display_width / 10, display_height / 10)
+    size = min(size, (display_width - 2 * edge) / units)  # Long text gets smaller, so that it stays on the page.
+    text_width = units * size
+    vertical, horizontal = options.position.split("-")
+    if options.facing and index % 2:
+        horizontal = {"left": "right", "right": "left"}.get(horizontal, horizontal)
     x = edge if horizontal == "left" else (display_width - text_width) / 2 if horizontal == "center" else display_width - edge - text_width
-    y = display_height - edge - FONT_SIZE if vertical == "top" else edge
+    y = display_height - edge - size if vertical == "top" else edge
 
     if rotation == 0:
         a, b, c, d, tx, ty = 1, 0, 0, 1, left + x, bottom + y
@@ -61,12 +69,12 @@ def _add_number(writer: PdfWriter, page, value: int, position: str) -> None:
     fonts[NameObject(font_name)] = DictionaryObject({
         NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type1"),
-        NameObject("/BaseFont"): NameObject("/Helvetica"),
+        NameObject("/BaseFont"): NameObject("/" + font),
+        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
     })
     stream = DecodedStreamObject()
-    stream.set_data(
-        f"q\nBT\n{font_name} {FONT_SIZE} Tf\n0 g\n{a} {b} {c} {d} {tx:.3f} {ty:.3f} Tm\n({label}) Tj\nET\nQ\n".encode("ascii")
-    )
+    color = " ".join(f"{part:.4f}" for part in options.color)
+    stream.set_data(f"q\nBT\n{font_name} {size:.2f} Tf\n{color} rg\n{a} {b} {c} {d} {tx:.3f} {ty:.3f} Tm\n".encode("ascii") + pdf_literal(label) + b" Tj\nET\nQ\n")
     overlay = writer._add_object(stream)
     original = page.get("/Contents")
     if original is None:
@@ -77,7 +85,7 @@ def _add_number(writer: PdfWriter, page, value: int, position: str) -> None:
         page[NameObject("/Contents")] = ArrayObject([*existing, overlay])
 
 
-def number_document(path: Path, position: str, raw_start: str, progress: ProgressReporter | None = None) -> BytesIO:
+def number_document(path: Path, form, progress: ProgressReporter | None = None) -> BytesIO:
     try:
         reader = PdfReader(path, strict=False)
         if reader.is_encrypted:
@@ -90,7 +98,7 @@ def number_document(path: Path, position: str, raw_start: str, progress: Progres
     except PDF_ERRORS as exc:
         raise PageNumberValidationError("This PDF cannot be read. Replace it and try again.") from exc
 
-    start = validate_options(position, raw_start, page_count)
+    options = validate_options(form, page_count)
     writer = PdfWriter()
     output = BytesIO()
     if progress:
@@ -100,7 +108,8 @@ def number_document(path: Path, position: str, raw_start: str, progress: Progres
             if progress:
                 progress.check()
             page = writer.add_page(source)
-            _add_number(writer, page, start + index, position)
+            if index in options.pages:
+                _add_number(writer, page, index - options.pages.start, options)
             if progress:
                 progress.advance("Numbering pages")
         if progress:

@@ -9,7 +9,7 @@ Update the matching section whenever a tool's behavior changes, and add a sectio
 - **Privacy:** everything is processed locally by PageKit's own Flask backend or in the browser. Uploads go to private per-request folders that are removed after processing or failure; abandoned folders are cleared at startup or on later requests once 15 minutes old. Results are returned directly and not stored on the server.
 - **Originals are never changed.** Every tool produces a new file.
 
-- **Several files at once:** the tools that turn one file into another (Word, PowerPoint, and Excel to PDF, PDF to PowerPoint, Excel, and Markdown, OCR, and Repair PDF) take up to 20 files, 25 MB each. They are processed one after another. Each result has its own download, and **Download all** puts them in one ZIP. One bad file does not stop the others. **Cancel** stops the whole row.
+- **Several files at once:** the tools that turn one file into another (Word, PowerPoint, and Excel to PDF, PDF to PowerPoint, Excel, and Markdown, OCR, and Repair PDF), and Compress, Protect, Unlock, Rotate, Add page numbers, Watermark, PDF to JPG, and PDF to Word, take up to 20 files, 25 MB each. The same settings go to every file, and a page preview shows the first one; only Rotate shows the pages of all files. A file that cannot be opened moves behind the first readable one. They are processed one after another. Each result has its own download, and **Download all** puts them in one ZIP. One bad file does not stop the others. **Cancel** stops the whole row.
 
 All twenty-six available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
 
@@ -46,7 +46,7 @@ The backend validates both PDFs, the page order, and the insertion position. Pas
 ### Rotate PDF
 
 1. Start both servers and open **Rotate PDF** from the catalog.
-2. Choose one PDF, up to 25 MB. Numbered page previews appear in your browser.
+2. Choose one or more PDFs, up to 25 MB each. Numbered page previews appear in your browser.
 3. Use **Left** or **Right** on individual pages, or **Turn left** or **Turn right** for all pages. Each click turns 90 degrees; review the preview before creating the output.
 4. Choose **Create rotated PDF**, then **Download rotated PDF**.
 
@@ -55,11 +55,11 @@ Page order and pages you do not turn are preserved. The original file is unchang
 ### Add page numbers
 
 1. Start both servers and open **Add page numbers** from the catalog.
-2. Choose one PDF, up to 25 MB. PageKit shows a preview of its first page.
-3. Choose top or bottom placement, then left, center, or right. Enter the number to use on the first page.
+2. Choose one or more PDFs, up to 25 MB each. PageKit shows a preview of its first page.
+3. Choose top or bottom placement, then left, center, or right. Enter the starting number, and the first and last page to number if not all of them. Choose the text (only the number, “Page 1”, “Page 1 of 9”, or your own with `{n}` and `{p}`), the distance from the edge, font, size, and color. Numbers on the left or right can switch sides on every other page, as in a book.
 4. Check the approximate placement preview, choose **Create numbered PDF**, then **Download numbered PDF**.
 
-Each following page receives the next number. The original PDF, its page order, and existing page content stay unchanged. Review the downloaded result for overlap with existing headers, footers, or content near the margin. Password-protected or unreadable PDFs are rejected. `pdfjs-dist` renders the local preview, and Flask uses `pypdf` for the numbered copy. Uploads are removed after processing or failure; abandoned request folders are cleaned at startup and on later requests once 15 minutes old.
+The first numbered page gets the starting number, and `{p}` is the last number given. The text takes Western letters, and gets smaller when it would run off the page. The original PDF, its page order, and existing page content stay unchanged. Review the downloaded result for overlap with existing headers, footers, or content near the margin. Password-protected or unreadable PDFs are rejected. `pdfjs-dist` renders the local preview, and Flask uses `pypdf` for the numbered copy. Uploads are removed after processing or failure; abandoned request folders are cleaned at startup and on later requests once 15 minutes old.
 
 ### Crop PDF
 
@@ -93,7 +93,7 @@ Scan to PDF uses the same processing as JPG to PDF: JPG or PNG photos, 25 MB eac
 ### Compress PDF
 
 1. Start both servers and open **Compress PDF** from the catalog.
-2. Choose one PDF, up to 25 MB. PageKit shows its original size, page count, and a source-page preview.
+2. Choose one or more PDFs, up to 25 MB each. PageKit shows its original size, page count, and a source-page preview.
 3. Choose **Gentle** for lossless stream compression, **Balanced** for JPEG quality 75 and a 185 dpi target at displayed size, or **Strong** for JPEG quality 55 and a 120 dpi target. Stronger levels can soften fine image detail.
 4. Choose **Compress PDF**. Upload progress shows bytes sent; compression progress shows completed page and image work units. You can cancel while processing. Once the output is ready, compare the original size, output size, and percentage saved, then download the PDF copy. The page preview shows the source PDF; inspect the downloaded copy for image quality.
 
@@ -104,7 +104,7 @@ Text and vector content stay as PDF content, and page order is preserved. Balanc
 ### PDF to Word
 
 1. Start both servers and open **PDF to Word** from the catalog.
-2. Choose one PDF, up to 25 MB. Scanned pages work too when Tesseract is installed (see README.md).
+2. Choose one or more PDFs, up to 25 MB each. Scanned pages work too when Tesseract is installed (see README.md).
 3. Choose **Convert to Word**, then **Download DOCX**.
 
 Each conversion gets a uniquely named download. When comparing versions, open the newest file and restart the Flask server after changing backend code.
@@ -170,7 +170,7 @@ Tables keep their columns, joined cells, colours, and borders; other text goes i
 ### PDF to JPG
 
 1. Start both servers and open **PDF to JPG** from the catalog.
-2. Choose one unlocked PDF, up to 25 MB, and review its page thumbnails.
+2. Choose one or more unlocked PDFs, up to 25 MB each, and review its page thumbnails.
 3. Choose **Compact**, **Balanced**, or **High** JPG quality. Select **Convert to JPG**, watch the completed-page progress, and download the ZIP when it is ready.
 4. Open the ZIP to check that it contains `page-001.jpg`, `page-002.jpg`, and so on in source-page order.
 
@@ -231,26 +231,26 @@ Uploads are removed after processing or failure, and abandoned request folders a
 ### PDF forms
 
 1. Open **PDF forms** and choose one PDF, up to 25 MB. Fields it already has are shown.
-2. Choose a kind of field: text, long text, check box, one of several, drop-down list, date, or signature. Draw it on the page, or use the **Add** button and move it with the arrow keys. On a touch screen, switch on **Draw with finger** first.
-3. Give each field a name, and set whether it must be filled in. Buttons for one question share its name; each stands for its own answer.
+2. Choose a kind of field: text, long text, number, calculation, check box, one of several, drop-down list, date, or signature. Draw it on the page, or use the **Add** button and move it with the arrow keys. On a touch screen, switch on **Draw with finger** first.
+3. Give each field a name, and set whether it must be filled in. Buttons for one question share its name; each stands for its own answer. For a calculation, choose what it does (add up, average, multiply, smallest, or largest) and which fields it uses.
 4. Choose **Create the form**, check the pages, and download it. To fill it in, open it in **Edit PDF** or any PDF reader.
 
-Fields that were there can be moved, resized, renamed, and removed, and their lists changed. The fields are standard PDF fields. Dates are written as dd/mm/yyyy, which simple readers do not check. A signature field is a place to sign with a PDF reader that supports it. Calculations cannot be added, and a field cannot be moved to another page. Changing a digitally signed PDF breaks its signature.
+Fields that were there can be moved, resized, renamed, and removed, and their lists changed. The fields are standard PDF fields. Dates are written as dd/mm/yyyy, which simple readers do not check. A signature field is a place to sign with a PDF reader that supports it. Calculations fill themselves in while someone types, in readers that support them, such as Adobe Acrobat, Chrome, Firefox, and Edit PDF; in simple readers, as on many phones, they stay empty. They follow a field that is renamed, and can use other calculations but not themselves. Subtraction, division, and your own formulas are not possible. The number format of a field that is already there cannot be changed, and a field cannot be moved to another page. Changing a digitally signed PDF breaks its signature.
 
 ### Watermark PDF
 
 1. Start both servers and open **Watermark PDF** from the catalog.
-2. Choose one unlocked PDF, up to 25 MB. In the editor, choose **Text** or **Image**. For an image, choose a PNG or JPG up to 10 MB and its size, from 5% to 100% of the page width. For text, enter a single line, choose Helvetica, Times, or Courier, set a font size from 8 to 72 points, and toggle bold, italic, or underline. Choose one position on the 3×3 grid or enable **Mosaic** to repeat the mark across the page. Set rotation, color, opacity, and whether the mark goes over or behind page content. The large source-page preview updates as you change settings and is labeled approximate.
+2. Choose one or more unlocked PDFs, up to 25 MB each. In the editor, choose **Text** or **Image**. For an image, choose a PNG or JPG up to 10 MB and its size, from 5% to 100% of the page width. For text, enter a single line, choose Helvetica, Times, or Courier, set a font size from 8 to 72 points, and toggle bold, italic, or underline. Choose one position on the 3×3 grid or enable **Mosaic** to repeat the mark across the page. Set rotation, color, opacity, the first and last page to mark, and whether the mark goes over or behind page content. The large source-page preview updates as you change settings and is labeled approximate.
 3. Choose **Create watermarked PDF**. Review the rendered result, including other pages using the page selector, before choosing **Download watermarked PDF**.
 
-Watermark PDF uses the existing `pypdf` library locally to add text to every page; the generated PDF is previewed with the existing browser PDF renderer. The original file stays unchanged. Version one supports the PDF built-in Helvetica, Times, and Courier families, with WinAnsi Western European characters. Text in other scripts remains planned; an image of it works. See-through parts of a PNG stay see-through, and hidden details of a photo are not copied. Long text may be reduced to fit the page or a Mosaic tile. The approximate preview uses browser fonts, so compare it with the actual generated preview and inspect the downloaded copy. A mark behind content may be covered by opaque page backgrounds. A watermark does not securely redact content, and rewriting a signed PDF can invalidate its signature. Password-protected, unreadable, and oversized PDFs are rejected. Temporary uploads are removed after processing or failure; abandoned request folders are cleared at startup or on later requests once 15 minutes old.
+Watermark PDF uses the existing `pypdf` library locally to add the mark to every chosen page; the generated PDF is previewed with the existing browser PDF renderer. The original file stays unchanged. Western text uses the PDF's built-in Helvetica, Times, and Courier. Arabic (including Jawi letters), Hebrew, Greek, and Cyrillic use the server's Arial, Times New Roman, or Courier New, as in Edit PDF, and can be searched. Letters those fonts lack, such as Chinese or Hindi, get a clear message; an image of them works. See-through parts of a PNG stay see-through, and hidden details of a photo are not copied. Long text may be reduced to fit the page or a Mosaic tile. The approximate preview uses browser fonts, so compare it with the actual generated preview and inspect the downloaded copy. A mark behind content may be covered by opaque page backgrounds. A watermark does not securely redact content, and rewriting a signed PDF can invalidate its signature. Password-protected, unreadable, and oversized PDFs are rejected. Temporary uploads are removed after processing or failure; abandoned request folders are cleared at startup or on later requests once 15 minutes old.
 
 ## Security
 
 ### Protect PDF
 
 1. Start both servers and open **Protect PDF** from the catalog.
-2. Choose one unlocked PDF, up to 25 MB. Enter an opening password and confirm it.
+2. Choose one or more unlocked PDFs, up to 25 MB each. Enter an opening password and confirm it.
 3. Choose **Protect PDF**, then download the protected copy. Open it in a PDF reader to confirm it asks for the password.
 
 PageKit uses pypdf's explicit AES-256 encryption locally. Its optional `crypto` extra installs `cryptography`, which is required for AES. The original PDF is unchanged. Already-encrypted, unreadable, and oversized PDFs are rejected with an error. PageKit does not log or save the password; keep it somewhere safe because PageKit cannot recover it. The temporary upload is deleted after processing or failure, and abandoned request folders are cleared at startup or on later requests once 15 minutes old.
@@ -258,7 +258,7 @@ PageKit uses pypdf's explicit AES-256 encryption locally. Its optional `crypto` 
 ### Unlock PDF
 
 1. Start both servers and open **Unlock PDF** from the catalog.
-2. Choose one password-protected PDF, up to 25 MB. Enter the password you use to open it.
+2. Choose one or more password-protected PDFs, up to 25 MB each. Enter the password you use to open it.
 3. Choose **Unlock PDF**, then download the unlocked copy. Open the new file to confirm it no longer asks for a password.
 
 Unlock PDF uses the existing `pypdf[crypto]` dependency locally. It does not guess or recover passwords. An incorrect password, an unencrypted PDF, or a file that cannot be decrypted gets a clear error. The original stays encrypted and unchanged. Tests verify that page order, bookmarks, and metadata survive the copy; complex PDF features may vary. PageKit does not log or save the supplied password. The temporary upload is removed after processing or failure, and abandoned request folders are cleared at startup or on later requests once 15 minutes old.

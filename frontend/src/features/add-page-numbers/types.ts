@@ -5,8 +5,17 @@ export type PdfPreview = {
   thumbnail: string
 }
 
-export type NumberedResult = {
-  url: string
-  name: string
-  size: number
+export type NumberOptions = {
+  position: NumberPosition
+  start: string
+  /** {n} is the number, and {p} the last one. */
+  text: string
+  /** Empty means from the first page, or to the last. */
+  firstPage: string
+  lastPage: string
+  facing: boolean
+  margin: 'small' | 'medium' | 'large'
+  font: 'helvetica' | 'times' | 'courier'
+  size: string
+  color: string
 }

@@ -37,10 +37,10 @@ class AddPageNumbersTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.client = create_app().test_client()
 
-    def upload(self, content: bytes, *, position: str = "bottom-center", start: str = "7", name: str = "notes.pdf"):
+    def upload(self, content: bytes, *, position: str = "bottom-center", start: str = "7", name: str = "notes.pdf", **more):
         return self.client.post(
             "/api/add-page-numbers",
-            data={"file": (io.BytesIO(content), name), "position": position, "start": start},
+            data={"file": (io.BytesIO(content), name), "position": position, "start": start, **more},
             content_type="multipart/form-data",
         )
 
@@ -65,6 +65,22 @@ class AddPageNumbersTest(unittest.TestCase):
                     response = self.upload(pdf_bytes(), position=position)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(PdfReader(io.BytesIO(response.data)).pages[0].extract_text().strip(), "7")
+
+    def test_chosen_pages_text_and_facing_sides(self):
+        response = self.upload(pdf_bytes(), position="bottom-left", start="1", first_page="2", last_page="9", text="Page {n} of {p} (\u00e9)", facing="true",
+                               margin="large", font="times", font_size="12", color="#ff0000")
+        self.assertEqual(response.status_code, 200)
+        pages = PdfReader(io.BytesIO(response.data)).pages
+        self.assertEqual([page.extract_text().strip() for page in pages], ["", "Page 1 of 2 (\u00e9)", "Page 2 of 2 (\u00e9)"])
+        first, second = (page.get_contents().get_data() for page in pages[1:])
+        self.assertIn(b"1.0000 0.0000 0.0000 rg", first)
+        self.assertIn(b"1 0 0 1 30.000 30.000 Tm", first)  # The margin is at most a tenth of the width.
+        self.assertGreater(float(second.split(b" Tm")[0].split()[-2]), 200)  # The other side.
+
+    def test_long_text_gets_smaller_to_stay_on_the_page(self):
+        response = self.upload(pdf_bytes(), start="1", text="Chapter one of a very long thesis, page {n} of {p}", font_size="36")
+        content = PdfReader(io.BytesIO(response.data)).pages[0].get_contents().get_data()
+        self.assertIn(b"1 0 0 1 20.000 ", content)
 
     def test_existing_content_streams_remain_and_rotated_placement_is_upright(self):
         writer = PdfWriter()
@@ -91,6 +107,10 @@ class AddPageNumbersTest(unittest.TestCase):
             with self.subTest(position=position, start=start):
                 response = self.upload(valid, position=position, start=start)
                 self.assertEqual(response.status_code, 400)
+        for change in ({"first_page": "0"}, {"first_page": "4"}, {"first_page": "3", "last_page": "2"}, {"last_page": "x"}, {"text": "Page"}, {"text": "{n}\n"}, {"text": "{n} \u6c34"},
+                       {"margin": "huge"}, {"font": "arial"}, {"font_size": "99"}, {"color": "red"}, {"facing": "yes"}):
+            with self.subTest(change=change):
+                self.assertEqual(self.upload(valid, start="1", **change).status_code, 400)
         self.assertIn("cannot be read", self.upload(b"%PDF-broken").json["error"])
         self.assertIn("password protected", self.upload(pdf_bytes(encrypted=True)).json["error"])
         self.assertIn(".pdf", self.upload(valid, name="notes.txt").json["error"])

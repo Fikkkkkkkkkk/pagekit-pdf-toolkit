@@ -33,6 +33,8 @@ class WatermarkOptions:
     layer: str
     image: Path | None = None  # Shown instead of the text.
     image_size: int = 40  # Percent of the page width.
+    first_page: str = ""  # Checked once the number of pages is known.
+    last_page: str = ""
 
 
 def save_validated_pdf(upload: FileStorage, target: Path) -> None:
@@ -81,10 +83,6 @@ def validate_options(text: str, position: str, rotation: str, color: str, opacit
         raise WatermarkValidationError("Enter text for the watermark.")
     if len(text) > 80 or "\n" in text or "\r" in text or any(ord(char) < 32 for char in text):
         raise WatermarkValidationError("Use a single line of watermark text, up to 80 characters.")
-    try:
-        text.encode("cp1252")
-    except UnicodeEncodeError as exc:
-        raise WatermarkValidationError("This watermark font supports Western European characters only. Remove unsupported symbols and try again.") from exc
     if position not in POSITIONS:
         raise WatermarkValidationError("Choose a valid watermark position.")
     if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)", rotation or "") or not -180 <= int(rotation) <= 180:

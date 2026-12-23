@@ -78,3 +78,4 @@
 
 @media(max-width:900px){.watermark-editor{grid-template-columns:1fr}.watermark-preview{order:2}.watermark-controls{order:1}}
 @media(max-width:700px){.watermark-page{padding:28px 0 65px}.watermark-page .container{width:min(100% - 28px,1200px)}.watermark-back{margin-bottom:32px}.watermark-intro h1{font-size:40px}.watermark-intro p{font-size:15px;line-height:1.5}.watermark-panel{padding:18px}.watermark-editor{gap:20px}.watermark-preview{padding:10px}.watermark-preview__stage{padding:8px}.watermark-action{align-items:stretch;flex-direction:column}.watermark-action button,.watermark-action a{width:100%}}
+.watermark-pages{grid-template-columns:1fr 1fr}

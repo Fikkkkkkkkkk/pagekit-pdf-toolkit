@@ -564,7 +564,7 @@ class EditPdfTests(unittest.TestCase):
             ("nonsense", "malformed"), ([], "at least one"), ([{"type": "script", "page": 1}], "malformed"), ([rectangle(page=3)], "from 1 to 2"),
             ([rectangle(page=True)], "from 1 to 2"), ([rectangle(x=float("nan"))], "invalid position"), ([rectangle(width=-5)], "invalid position"), ([rectangle(fill="red")], "invalid color"),
             ([rectangle(fill=None)], "line or fill"), ([rectangle()] * 501, "no more than 500"), ([text(text="  ")], "characters in each text"),
-            ([text(text="ไทย")], "not in the fonts"), ([text(own={"at": [1, 2], "codes": [1]})], "malformed"), ([text(text="a\x00b")], "cannot be added"),
+            ([text(text="ไทย")], "not in PageKit's fonts"), ([text(own={"at": [1, 2], "codes": [1]})], "malformed"), ([text(text="a\x00b")], "cannot be added"),
             ([text(replaces="all")], "malformed"), ([{**text(), "pieces": [5]}], "malformed"), ([text(replaces={"x": 1, "y": 1, "width": 5, "height": 5, "angle": 0})], "cannot be changed"), ([text(font="comic")], "Helvetica"), ([{"type": "image", **{key: value for key, value in rectangle().items() if key != "type"}, "image": 0}], "missing"),
             ([{"type": "line", "page": 1, "points": [[1, 2]], "opacity": 1, "color": "#000000", "line": 1}], "line is malformed"),
         ):

@@ -20,7 +20,9 @@ export type WatermarkOptions = {
   underline: boolean
   mosaic: boolean
   layer: 'over' | 'behind'
+  /** Empty means from the first page, or to the last. */
+  firstPage: string
+  lastPage: string
 }
 
 export type PagePreview = { pageCount: number; image: string; width: number; height: number }
-export type WatermarkedResult = { blob: Blob; url: string; name: string; size: number }

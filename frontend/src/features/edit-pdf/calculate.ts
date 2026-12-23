@@ -8,7 +8,7 @@ export function calculationOf(actions: Actions): Pick<Field, 'sum' | 'format' | 
   const sum = /^\s*AFSimple_Calculate\s*\(\s*["'](SUM|AVG|PRD|MIN|MAX)["']\s*,\s*([\s\S]*?)\)\s*;?\s*$/.exec(actions?.get('Calculate')?.[0] ?? '')
   const format = /AFNumber_Format\s*\(\s*(\d+)\s*,\s*(\d)\s*,\s*(\d)\s*,\s*\d+\s*,\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*,\s*(true|false)/.exec(actions?.get('Format')?.[0] ?? '')
   return {
-    ...(sum && { sum: { how: sum[1] as 'SUM', of: strings(sum[2]).flatMap(names => names.split(',')).map(name => name.trim()).filter(Boolean) } }),
+    ...(sum && { sum: { how: sum[1] as 'SUM', of: (/^["']/.test(sum[2]) ? strings(sum[2]).flatMap(names => names.split(',')) : strings(sum[2])).map(name => name.trim()).filter(Boolean) } }),
     ...(format && { format: { decimals: Math.min(10, Number(format[1])), style: Number(format[2]), negative: Number(format[3]), currency: strings(format[4])[0].replace(/u([\da-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))), before: format[5] === 'true' } }),
     ...(!sum && actions?.get('Calculate')?.some(script => script.trim()) && { scripted: true }),
   }

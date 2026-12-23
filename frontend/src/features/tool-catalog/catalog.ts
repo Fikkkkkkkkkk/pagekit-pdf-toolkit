@@ -48,6 +48,5 @@ export const tools: Tool[] = [
   { name: 'Redact PDF', description: 'Remove private words and pictures for good.', category: 'security', release: true, available: true, icon: 'redact' },
   { name: 'Compare two PDFs', description: 'Spot changes between versions.', category: 'security', release: true, available: true, icon: 'compare' },
   { name: 'OCR for scanned PDFs', description: 'Make scanned text searchable.', category: 'intelligence', release: true, available: true, icon: 'scan' },
-  { name: 'AI PDF summarizer', description: 'Get a concise view of a long reading.', category: 'intelligence', icon: 'spark' },
   { name: 'Translate PDF', description: 'Read a document in another language.', category: 'intelligence', icon: 'translate' },
 ]

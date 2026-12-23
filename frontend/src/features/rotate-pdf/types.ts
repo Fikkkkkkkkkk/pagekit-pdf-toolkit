@@ -3,9 +3,3 @@ export type RotatePage = {
   thumbnail: string
   rotation: number
 }
-
-export type RotateResult = {
-  url: string
-  name: string
-  size: number
-}

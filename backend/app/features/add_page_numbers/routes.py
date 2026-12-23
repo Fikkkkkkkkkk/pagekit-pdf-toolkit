@@ -21,7 +21,7 @@ def add_page_numbers():
         with request_directory() as directory:
             path = directory / "source.pdf"
             save_validated_pdf(uploads[0], path)
-            result = number_document(path, request.form.get("position", ""), request.form.get("start", ""), progress)
+            result = number_document(path, request.form, progress)
         return send_file(result, mimetype="application/pdf", as_attachment=True, download_name="PageKit-numbered.pdf")
     except PageNumberValidationError as exc:
         return jsonify(error=str(exc)), 400

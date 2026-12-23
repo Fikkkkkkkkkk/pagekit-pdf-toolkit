@@ -10,7 +10,7 @@ Every planned change, fix, and new feature goes here. Move items to **Done** wit
 Nothing is scheduled. The remaining tools below wait for the user.
 
 ### Needs the user's permission
-- [ ] AI PDF summarizer and Translate PDF: need an AI or translation service (or a large model on the server), with its cost and with documents leaving PageKit.
+- [ ] Translate PDF: only with a free translation model on PageKit's own server, if at all. Its quality in Malay and Arabic is unknown.
 - [ ] HTML/webpage to PDF: needs a browser program on the server, and rules for which addresses it may open.
 - [ ] PDF to PDF/A: needs a program that can embed missing fonts, and a checker for the result.
 
@@ -30,13 +30,12 @@ Nothing is scheduled. The remaining tools below wait for the user.
 ### Tools added on 2026-12-23
 - [ ] Compare with iLovePDF's results for the same files (needs files converted by the user on iLovePDF).
 - [ ] PDF to PowerPoint: small words on drawings can sit a little off.
-- [ ] PDF forms: calculations, and moving a field to another page.
+- [ ] PDF forms: moving a field to another page, and typing into a form with a calculation in Adobe Acrobat. Calculations work in Edit PDF, Chrome, and Firefox's PDF engine.
 - [ ] Open a new form and a redacted PDF in Adobe Acrobat. Their structure passed a strict check with pypdf.
 - [ ] Redact PDF and PDF forms: try **Draw with finger** on a real phone. Tested with made-up touches in a phone-sized window.
 - [ ] PDF to Word on the guide: 92.5% of the visible words within 8 points of their place, iLovePDF 94.1%. PDF to PowerPoint: 93.1%.
 - [ ] Compare the new tools with iLovePDF's results, once the user has put them in `local-test-files/ilovepdf-test-output/`.
-- [ ] Watermark PDF: text in Arabic and other scripts (an image works).
-- [ ] Several files at once for Compress, Protect, and the other tools with their own page.
+- [ ] Compare an Arabic watermark, page numbers, and a form with iLovePDF's own files (needs files made by the user on iLovePDF). Compared so far with their published options only.
 - [ ] Try real student files. The PowerPoint and Excel samples so far were made for the test.
 - [ ] OCR and scans in PDF to Word: labels next to braces, and accents on transliterated letters. In scanned Word files: arrows on long vertical lines, words mixed with formulas (kept as pictures), and bold for only part of a line.
 
@@ -57,6 +56,11 @@ Nothing is scheduled. The remaining tools below wait for the user.
 
 ## Done
 
+- [x] 2026-12-24: Fixed what a review of the day's work found: forms with an old broken calculation could not be changed, the calculation order of a form was mixed up, long page numbers ran off the page, one unreadable first file stopped all files, and removing a failed file lost the finished ones (at the user's request).
+- [x] 2026-12-24: Page range, text, margin, font, size, color, and switching sides in Add page numbers, and a page range in Watermark PDF, after comparing with iLovePDF's options (at the user's request).
+- [x] 2026-12-24: Several files at once in Compress, Protect, Unlock, Rotate, Add page numbers, Watermark, PDF to JPG, and PDF to Word; Arabic text in Watermark PDF; numbers and calculations in PDF forms (at the user's request).
+- [x] 2026-12-24: A renamed form field also changes the name that screen readers say, and colors look right in dark mode in Watermark PDF and Add page numbers (found while testing).
+- [x] 2026-12-24: Dropped the AI PDF summarizer from the plan and the catalog. Every PageKit tool stays free, so no paid services (at the user's request).
 - [x] 2026-12-23: Scans in PDF to Word: bold headings, ticks, running titles, page numbers, small labels, and Arabic table columns come out right (words found on eight hard pages: 93.1% to 97.8%); OCR reads words that touch an arrow and turns fewer quoted Latin letters into Arabic (at the user's request).
 - [x] 2026-12-23: OCR leaves out tick marks and stray Arabic guesses, corrects nearly certain words (Academie), and reads m²g⁻¹ under a table line (at the user's request).
 - [x] 2026-12-23: OCR reads tiny labels ("5 cm"), formulas with a raised minus, and single Arabic letters in quotes, and keeps short, tall Arabic words (at the user's request).

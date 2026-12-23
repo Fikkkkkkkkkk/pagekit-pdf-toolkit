@@ -25,3 +25,14 @@ export async function zip(files: { name: string; blob: Blob }[]): Promise<Blob> 
   end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, listed, true); end.setUint32(16, at, true)
   return new Blob([...parts, ...list, end.buffer], { type: 'application/zip' })
 }
+
+/** The files of a ZIP that stores them without compressing, as the PageKit server makes them. */
+export async function unzip(archive: Blob): Promise<{ name: string; blob: Blob }[]> {
+  const data = new DataView(await archive.arrayBuffer()), files: { name: string; blob: Blob }[] = []
+  for (let at = 0; at + 30 <= data.byteLength && data.getUint32(at, true) === 0x04034b50;) {
+    const size = data.getUint32(at + 18, true), title = data.getUint16(at + 26, true), start = at + 30 + title + data.getUint16(at + 28, true)
+    files.push({ name: new TextDecoder().decode(new Uint8Array(data.buffer, at + 30, title)), blob: archive.slice(start, start + size) })
+    at = start + size
+  }
+  return files
+}

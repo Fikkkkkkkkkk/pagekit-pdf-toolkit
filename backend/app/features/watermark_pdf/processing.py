@@ -8,9 +8,10 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
 
-from ...shared.pdf_overlay import FONT_NAMES, pdf_literal, resource_dictionary, unique_name
+from ...shared.pdf_overlay import FONT_NAMES, page_range, pdf_literal, resource_dictionary, unique_name
 from ...shared.progress import ProgressReporter
-from ..edit_pdf.processing import _image_object
+from ..edit_pdf.fonts import EmbeddedFont, choose
+from ..edit_pdf.processing import _image_object, _western
 from ..edit_pdf.validation import EditValidationError
 from .validation import WatermarkOptions, WatermarkValidationError
 
@@ -18,7 +19,8 @@ PDF_ERRORS = (PdfReadError, OSError, ValueError, TypeError, KeyError, IndexError
 WIDTH_FACTORS = {"helvetica": 0.52, "times": 0.49, "courier": 0.60}
 
 
-def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=None) -> None:
+def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=None, words=None) -> None:
+    """`words`: the font, the width in parts of the text size, and the glyphs of text that the built-in fonts cannot show."""
     crop = page.cropbox
     left, bottom = float(crop.left), float(crop.bottom)
     width, height = float(crop.width), float(crop.height)
@@ -35,8 +37,9 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=Non
                        display_height * {"bottom": 0.16, "middle": 0.5, "top": 0.84}[vertical], horizontal)]
     width_factor = WIDTH_FACTORS[options.font_family]
     available_width = display_width * (0.27 if options.mosaic else 0.82)
-    font_size = min(float(options.font_size), available_width / max(len(options.text) * width_factor, 1))
-    estimated_width = len(options.text) * font_size * width_factor
+    units = words[1] if words else len(options.text) * width_factor
+    font_size = min(float(options.font_size), available_width / max(units, 1))
+    estimated_width = units * font_size
 
     display_matrix = {
         0: (1, 0, 0, 1, left, bottom),
@@ -56,7 +59,7 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=Non
     font_resources = resource_dictionary(page, "/Font")
     font_name = unique_name(font_resources, "/PKWatermark")
     variant = int(options.bold) + 2 * int(options.italic)
-    font_resources[font_name] = DictionaryObject({
+    font_resources[font_name] = words[0].reference if words else DictionaryObject({
         NameObject("/Type"): NameObject("/Font"),
         NameObject("/Subtype"): NameObject("/Type1"),
         NameObject("/BaseFont"): NameObject("/" + FONT_NAMES[options.font_family][variant]),
@@ -82,7 +85,7 @@ def _add_watermark(writer: PdfWriter, page, options: WatermarkOptions, image=Non
         parts.append((f"q\n{cosine:.6f} {sine:.6f} {-sine:.6f} {cosine:.6f} {x:.3f} {y:.3f} cm\n"
                       f"BT\n{font_name} {font_size:.3f} Tf\n"
                       f"{offset_x:.3f} {baseline:.3f} Td\n").encode("ascii"))
-        parts.append(pdf_literal(options.text) + b" Tj\nET\n")
+        parts.append((words[2] if words else pdf_literal(options.text) + b" Tj") + b"\nET\n")
         if options.underline:
             underline_y = baseline - font_size * 0.1
             parts.append((f"{red:.4f} {green:.4f} {blue:.4f} RG\n"
@@ -111,6 +114,10 @@ def watermark_document(path: Path, options: WatermarkOptions, progress: Progress
         page_count = len(reader.pages)
         if not page_count:
             raise WatermarkValidationError("This PDF has no pages to watermark.")
+        try:
+            chosen = page_range(options.first_page, options.last_page, page_count)
+        except ValueError as exc:
+            raise WatermarkValidationError(str(exc)) from exc
     except WatermarkValidationError:
         raise
     except PDF_ERRORS as exc:
@@ -119,16 +126,22 @@ def watermark_document(path: Path, options: WatermarkOptions, progress: Progress
     writer = None
     output = BytesIO()
     if progress:
-        progress.start(page_count + 2, "Copying document")
+        progress.start(len(chosen) + 2, "Copying document")
     try:
         writer = PdfWriter(clone_from=reader)
         if progress:
             progress.advance("Copying document")
         image = _image_object(writer, options.image) if options.image else None
-        for page in writer.pages:
+        words = None
+        if not options.image and not _western(options.text):  # Arabic, for one: joined and ordered as in Edit PDF.
+            font = EmbeddedFont(writer, choose(options.font_family, options.bold, options.italic, options.text))
+            width, glyphs = font.show(options.text, 0)
+            words = font, width / 1000, ("[" + "".join(f"{back:.1f} <{glyph:04X}>" for glyph, back in glyphs) + "] TJ").encode("ascii")
+            font.finish()
+        for page in writer.pages[chosen.start:chosen.stop]:
             if progress:
                 progress.check()
-            _add_watermark(writer, page, options, image)
+            _add_watermark(writer, page, options, image, words)
             if progress:
                 progress.advance("Adding watermarks")
         if progress:
