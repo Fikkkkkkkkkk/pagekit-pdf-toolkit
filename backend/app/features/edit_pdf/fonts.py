@@ -190,8 +190,9 @@ class Face:
     def missing(self, text: str) -> str | None:
         return next((char for char in text if char != "\n" and unicodedata.category(char) != "Cf" and ord(char) not in self.characters), None)
 
-    def subset(self, used: set[int], joined: list[tuple[tuple, float]]) -> bytes:
-        """The same font with the outlines of unused glyphs left out, and new glyphs added at the end: others joined at the given places, and a width."""
+    def subset(self, used: set[int], joined: list[tuple[tuple, float]], stretch: list[float] | None = None, more: dict[str, bytes] | None = None) -> bytes:
+        """The same font with the outlines of unused glyphs left out, and new glyphs added at the end: others joined at the given places, and a width.
+        `stretch` makes each new glyph wider or narrower, and `more` adds tables."""
         glyf, loca = self.tables["glyf"][0], self.tables["loca"][0]
 
         def outline(glyph: int) -> bytes:
@@ -212,13 +213,14 @@ class Face:
                     at += (8 if flags & 1 else 6) + (2 if flags & 8 else 4 if flags & 0x40 else 8 if flags & 0x80 else 0)
         count, metrics = self.glyph_count + len(joined), b""
         for new, (parts, width) in enumerate(joined, self.glyph_count):
-            boxes, places = [], b""
+            boxes, places, wider = [], b"", stretch[new - self.glyph_count] if stretch else 1
             for index, (glyph, x, y) in enumerate(parts):
                 x, y = round(x / self.scale), round(y / self.scale)
                 if kept[glyph]:
                     left, bottom, right, top = struct.unpack_from(">4h", kept[glyph], 2)
-                    boxes.append((left + x, bottom + y, right + x, top + y))
-                    places += struct.pack(">HHhh", 0x3 | (0x20 if index < len(parts) - 1 else 0) | (0x200 if not index else 0), glyph, x, y)
+                    boxes.append((round(left * wider) + x, bottom + y, round(right * wider) + x, top + y))
+                    places += struct.pack(">HHhh", 0x3 | (0x20 if index < len(parts) - 1 else 0) | (0x200 if not index and wider == 1 else 0) | (0x40 if wider != 1 else 0), glyph, x, y)
+                    places += struct.pack(">hh", round(wider * 0x4000), 0x4000) if wider != 1 else b""
             edges = [pick(values) for pick, values in zip((min, min, max, max), zip(*boxes))] or [0] * 4
             kept[new] = struct.pack(">5h", -1, *edges) + places if boxes else b""
             metrics += struct.pack(">Hh", round(width / self.scale), edges[0])
@@ -236,6 +238,7 @@ class Face:
             deepest, most = struct.unpack(">HH", tables["maxp"][30:32] + tables["maxp"][28:30])
             tables["maxp"] = tables["maxp"][:4] + struct.pack(">H", count) + tables["maxp"][6:28] + struct.pack(">HH", max(most, *(len(parts) for parts, _ in joined)), deepest + 1)
         tables["glyf"], tables["loca"] = bytes(outlines), struct.pack(f">{len(offsets)}I", *offsets)
+        tables.update(more or {})
         power = len(tables).bit_length() - 1
         header = struct.pack(">IHHHH", 0x10000, len(tables), 16 << power, power, 16 * len(tables) - (16 << power))
         place, body = 12 + 16 * len(tables), b""

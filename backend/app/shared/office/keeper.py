@@ -13,7 +13,7 @@ WINDOWS = os.name == "nt"
 
 
 def main() -> None:
-    process = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    process = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,  # What it says goes where this one's does.
                                **({"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}))
 
     def end_with_input() -> None:

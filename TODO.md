@@ -11,7 +11,6 @@ Nothing is scheduled. The remaining tools below wait for the user.
 
 ### Needs the user's permission
 - [ ] Translate PDF: only with a free translation model on PageKit's own server, if at all. Its quality in Malay and Arabic is unknown.
-- [ ] PDF to PDF/A: needs a program that can embed missing fonts, and a checker for the result.
 
 ## Backlog
 
@@ -20,6 +19,11 @@ Nothing is scheduled. The remaining tools below wait for the user.
 - [ ] Edit PDF: check edited files in Adobe Acrobat. Tested so far with Chrome's viewer engine (PDFium) and Firefox's (PDF.js).
 - [ ] Re-enable Scan to PDF: map `#scan-to-pdf` in `frontend/src/app/App.tsx`, set `available: true` in the catalog, add it back to the catalog intro text, update the FEATURES.md and DESIGN.md availability notes, and test it on a real phone camera first.
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
+
+### PDF to PDF/A
+- [ ] Compare with a file made by iLovePDF (needs one made by the user there). It offers eight levels; PageKit makes 2b.
+- [ ] Put fonts such as Liberation on the Linux server: missing fonts are taken from Windows' Arial, Times New Roman, and Courier New so far.
+- [ ] Put in Chinese, Japanese, and Korean fonts that a PDF only names.
 
 ### HTML to PDF
 - [ ] Before PageKit goes online: limit how many pages one visitor can convert, so nobody uses the server to flood a website.
@@ -59,6 +63,9 @@ Nothing is scheduled. The remaining tools below wait for the user.
 - [ ] Install LibreOffice, Tesseract, and fonts on the server: Carlito and Caladea (same widths as Calibri and Cambria), Liberation, and an Arabic font. Choose a plan with enough memory for two LibreOffice conversions at once and one waiting (about 250 MB or more each), and run LibreOffice without access to the internal network.
 
 ## Done
+
+- [x] 2026-12-24: Added PDF to PDF/A (level 2b), with every result checked by veraPDF (at the user's request).
+- [x] 2026-12-24: Rewrote README.md for visitors on GitHub, with screenshots (at the user's request).
 
 - [x] 2026-12-24: Added HTML to PDF for public web pages and HTML files, with Chrome on the server (at the user's request).
 - [x] 2026-12-24: Fixed what a review of the day's work found: forms with an old broken calculation could not be changed, the calculation order of a form was mixed up, long page numbers ran off the page, one unreadable first file stopped all files, and removing a failed file lost the finished ones (at the user's request).

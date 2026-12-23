@@ -23,3 +23,5 @@ backend/tmp/
 backend/temp/
 
 /local-test-files/
+# The PDF/A checker, installed separately (see README.md)
+/backend/verapdf/

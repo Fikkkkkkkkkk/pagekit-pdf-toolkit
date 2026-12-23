@@ -43,6 +43,7 @@ from .features.pdf_to_markdown.routes import pdf_to_markdown_blueprint
 from .features.pdf_to_markdown.storage import cleanup_stale_requests as cleanup_stale_markdown_requests
 from .features.repair_pdf.routes import repair_pdf_blueprint
 from .features.pdf_to_excel.routes import pdf_to_excel_blueprint
+from .features.pdf_to_pdfa.routes import pdf_to_pdfa_blueprint
 from .features.pdf_to_powerpoint.routes import pdf_to_powerpoint_blueprint
 from .features.compare_pdf.routes import compare_pdf_blueprint
 from .features.pdf_forms.routes import pdf_forms_blueprint, pdf_forms_read_blueprint
@@ -88,6 +89,7 @@ def create_app() -> Flask:
     app.register_blueprint(redact_find_blueprint)
     app.register_blueprint(pdf_to_powerpoint_blueprint)
     app.register_blueprint(pdf_to_excel_blueprint)
+    app.register_blueprint(pdf_to_pdfa_blueprint)
     app.register_blueprint(protect_pdf_blueprint)
     app.register_blueprint(rotate_pdf_blueprint)
     app.register_blueprint(sign_pdf_blueprint)
@@ -146,7 +148,7 @@ def create_app() -> Flask:
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/sign-pdf":
             return jsonify(error="The upload is too large. Choose a PDF up to 25 MB and a signature image up to 10 MB."), 413
-        if request.path in ("/api/pdf-to-word", "/api/ocr-pdf", "/api/pdf-to-markdown", "/api/pdf-to-jpg/images", "/api/repair-pdf", "/api/compare-pdf", "/api/pdf-forms", "/api/pdf-forms/read", "/api/redact-pdf", "/api/redact-pdf/find", "/api/pdf-to-powerpoint", "/api/pdf-to-excel"):
+        if request.path in ("/api/pdf-to-word", "/api/ocr-pdf", "/api/pdf-to-markdown", "/api/pdf-to-jpg/images", "/api/repair-pdf", "/api/compare-pdf", "/api/pdf-forms", "/api/pdf-forms/read", "/api/redact-pdf", "/api/redact-pdf/find", "/api/pdf-to-powerpoint", "/api/pdf-to-excel", "/api/pdf-to-pdfa"):
             return jsonify(error="The PDF is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/pdf-to-jpg":
             return jsonify(error="The converted images exceed the 100 MB upload limit. Try a lower JPG quality."), 413

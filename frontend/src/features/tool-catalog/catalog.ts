@@ -32,7 +32,7 @@ export const tools: Tool[] = [
   { name: 'PDF to PowerPoint', description: 'Move PDF content into slides.', category: 'convert', release: true, available: true, icon: 'slides' },
   { name: 'PDF to Excel', description: 'Bring tables into a spreadsheet.', category: 'convert', release: true, available: true, icon: 'sheet' },
   { name: 'PDF to JPG', description: 'Save pages as JPG, or take out the pictures.', category: 'convert', release: true, available: true, icon: 'image' },
-  { name: 'PDF to PDF/A', description: 'Prepare a file for long-term archiving.', category: 'convert', icon: 'archive' },
+  { name: 'PDF to PDF/A', description: 'Prepare a file for long-term archiving.', category: 'convert', release: true, available: true, icon: 'archive' },
   { name: 'PDF to Markdown', description: 'Make PDF content easier to reuse in notes.', category: 'convert', release: true, available: true, icon: 'markdown' },
   { name: 'Word to PDF', description: 'Make a Word file ready to share.', category: 'convert', release: true, available: true, icon: 'word' },
   { name: 'PowerPoint to PDF', description: 'Share slides as a PDF.', category: 'convert', release: true, available: true, icon: 'slides' },

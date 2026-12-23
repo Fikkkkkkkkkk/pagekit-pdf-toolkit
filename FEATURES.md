@@ -11,7 +11,7 @@ Update the matching section whenever a tool's behavior changes, and add a sectio
 
 - **Several files at once:** the tools that turn one file into another (Word, PowerPoint, and Excel to PDF, PDF to PowerPoint, Excel, and Markdown, OCR, and Repair PDF), and Compress, Protect, Unlock, Rotate, Add page numbers, Watermark, PDF to JPG, and PDF to Word, take up to 20 files, 25 MB each. The same settings go to every file, and a page preview shows the first one; only Rotate shows the pages of all files. A file that cannot be opened moves behind the first readable one. They are processed one after another. Each result has its own download, and **Download all** puts them in one ZIP. One bad file does not stop the others. **Cancel** stops the whole row.
 
-All twenty-seven available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
+All twenty-eight available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
 
 ## Organize
 
@@ -142,6 +142,18 @@ Each slide becomes one page. Hidden slides and speaker notes are left out. Anima
 4. Choose **Convert to PDF**, look through the pages, then choose **Download PDF**.
 
 Sheets that are not hidden are converted, with their charts. The PDF shows the results of formulas. Formulas that fetch from the web, another program, or another workbook are not run: the value Excel last saved is shown. A page can hold a row or two more or less than in Excel; one test workbook gave 5 pages where Excel gave 6. It otherwise works like Word to PDF, with the same limits and safety rules.
+
+### PDF to PDF/A
+
+1. Install Java and veraPDF where the backend runs (see README.md), start both servers, and open **PDF to PDF/A** from the catalog.
+2. Choose up to 20 unlocked PDFs, 25 MB each, then **Convert to PDF/A**.
+3. Look through the pages, then choose **Download PDF**.
+
+The copy follows PDF/A-2b, the level that promises the pages look the same later on. PageKit puts in fonts that the PDF only names, adds colour information, and describes the file. A missing font is replaced by a similar one that keeps every letter's width, so no line moves. CMYK colours keep the look they had on the screen. veraPDF then checks every rule, and a file that fails is never handed out. Checking takes about 5 to 20 seconds.
+
+Left out, because PDF/A does not allow it: scripts, attached files, video, sound, links that start programs, and calculations in forms. Digital signatures are removed, because they belong to the original file.
+
+Limits: only level 2b is made. The stricter levels (a and u) and PDF/A-1 and 3 are not offered. Refused with a reason: password-protected PDFs, Chinese, Japanese, and Korean fonts that are not in the file, damaged fonts, and forms whose answers are not drawn on the page. All but two of about 20 test PDFs passed: one had such a Chinese font, and one had a page over the size limit.
 
 ### HTML to PDF
 
