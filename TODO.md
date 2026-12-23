@@ -11,7 +11,6 @@ Nothing is scheduled. The remaining tools below wait for the user.
 
 ### Needs the user's permission
 - [ ] Translate PDF: only with a free translation model on PageKit's own server, if at all. Its quality in Malay and Arabic is unknown.
-- [ ] HTML/webpage to PDF: needs a browser program on the server, and rules for which addresses it may open.
 - [ ] PDF to PDF/A: needs a program that can embed missing fonts, and a checker for the result.
 
 ## Backlog
@@ -21,6 +20,11 @@ Nothing is scheduled. The remaining tools below wait for the user.
 - [ ] Edit PDF: check edited files in Adobe Acrobat. Tested so far with Chrome's viewer engine (PDFium) and Firefox's (PDF.js).
 - [ ] Re-enable Scan to PDF: map `#scan-to-pdf` in `frontend/src/app/App.tsx`, set `available: true` in the catalog, add it back to the catalog intro text, update the FEATURES.md and DESIGN.md availability notes, and test it on a real phone camera first.
 - [ ] Scan to PDF version two: page-edge detection, perspective correction, and document cleanup (black-and-white or contrast).
+
+### HTML to PDF
+- [ ] Before PageKit goes online: limit how many pages one visitor can convert, so nobody uses the server to flood a website.
+- [ ] Try `chrome-headless-shell` on the Linux server. Tested so far with Chrome on Windows.
+- [ ] iLovePDF also has ad blocking, removing pop-ups, ZIP uploads, and pasted HTML. Compare the output with a page converted by the user there.
 
 ### Word to PDF
 - [ ] Compare with iLovePDF's Word to PDF (needs a PDF made by the user on iLovePDF).
@@ -56,6 +60,7 @@ Nothing is scheduled. The remaining tools below wait for the user.
 
 ## Done
 
+- [x] 2026-12-24: Added HTML to PDF for public web pages and HTML files, with Chrome on the server (at the user's request).
 - [x] 2026-12-24: Fixed what a review of the day's work found: forms with an old broken calculation could not be changed, the calculation order of a form was mixed up, long page numbers ran off the page, one unreadable first file stopped all files, and removing a failed file lost the finished ones (at the user's request).
 - [x] 2026-12-24: Page range, text, margin, font, size, color, and switching sides in Add page numbers, and a page range in Watermark PDF, after comparing with iLovePDF's options (at the user's request).
 - [x] 2026-12-24: Several files at once in Compress, Protect, Unlock, Rotate, Add page numbers, Watermark, PDF to JPG, and PDF to Word; Arabic text in Watermark PDF; numbers and calculations in PDF forms (at the user's request).

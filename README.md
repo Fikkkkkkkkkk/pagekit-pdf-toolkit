@@ -15,6 +15,7 @@ PageKit is a student-focused PDF toolkit with a React frontend and a local Flask
 - Python 3.10+
 - Optional, for OCR for scanned PDFs, and for scanned pages in PDF to Word, PDF to Markdown, and Edit PDF: Tesseract 5 (`winget install UB-Mannheim.TesseractOCR`). Its language data is already in `backend/tessdata/`.
 - For Word, PowerPoint, and Excel to PDF: LibreOffice (`winget install TheDocumentFoundation.LibreOffice`). It must be installed on the computer or server that runs the backend; visitors need only a browser.
+- For HTML to PDF: Google Chrome (`winget install Google.Chrome`) or Chromium, on the computer or server that runs the backend. The smaller `chrome-headless-shell` also works. On Linux, run the backend as a normal user: Chrome refuses to start its safety sandbox as root.
 
 ## Start the frontend
 

@@ -38,7 +38,7 @@ export const tools: Tool[] = [
   { name: 'PowerPoint to PDF', description: 'Share slides as a PDF.', category: 'convert', release: true, available: true, icon: 'slides' },
   { name: 'Excel to PDF', description: 'Export a spreadsheet as a PDF.', category: 'convert', release: true, available: true, icon: 'sheet' },
   { name: 'JPG to PDF', description: 'Combine JPG and PNG images into one PDF.', category: 'convert', release: true, available: true, icon: 'image' },
-  { name: 'HTML/webpage to PDF', description: 'Save a web page as a PDF.', category: 'convert', icon: 'web' },
+  { name: 'HTML to PDF', description: 'Save a web page or an HTML file as a PDF.', category: 'convert', release: true, available: true, icon: 'web' },
   { name: 'Edit PDF', description: 'Change words and pictures, fill in forms, and add text, shapes, and comments.', category: 'edit', release: true, available: true, icon: 'edit' },
   { name: 'Watermark PDF', description: 'Add your text or logo to every page.', category: 'edit', release: true, available: true, icon: 'watermark' },
   { name: 'PDF forms', description: 'Add fields that others can fill in, or change a form.', category: 'edit', release: true, available: true, icon: 'form' },

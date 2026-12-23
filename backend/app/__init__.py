@@ -36,6 +36,7 @@ from .features.watermark_pdf.storage import cleanup_stale_requests as cleanup_st
 from .features.word_to_pdf.routes import word_to_pdf_blueprint
 from .features.powerpoint_to_pdf.routes import powerpoint_to_pdf_blueprint
 from .features.excel_to_pdf.routes import excel_to_pdf_blueprint
+from .features.html_to_pdf.routes import html_to_pdf_blueprint
 from .features.ocr_pdf.routes import ocr_pdf_blueprint
 from .features.ocr_pdf.storage import cleanup_stale_requests as cleanup_stale_ocr_requests
 from .features.pdf_to_markdown.routes import pdf_to_markdown_blueprint
@@ -96,6 +97,7 @@ def create_app() -> Flask:
     app.register_blueprint(word_to_pdf_blueprint)
     app.register_blueprint(powerpoint_to_pdf_blueprint)
     app.register_blueprint(excel_to_pdf_blueprint)
+    app.register_blueprint(html_to_pdf_blueprint)
     app.register_blueprint(ocr_pdf_blueprint)
     app.register_blueprint(pdf_to_markdown_blueprint)
     app.register_blueprint(progress_blueprint)
@@ -157,6 +159,8 @@ def create_app() -> Flask:
         for tool, name in (("word", "Word"), ("powerpoint", "PowerPoint"), ("excel", "Excel")):
             if request.path == f"/api/{tool}-to-pdf":
                 return jsonify(error=f"The {name} file is too large. Choose a file up to 25 MB."), 413
+        if request.path == "/api/html-to-pdf":
+            return jsonify(error="The HTML file is too large. Choose a file up to 25 MB."), 413
         if request.path == "/api/organize-pages":
             return jsonify(error="The upload is too large. Choose PDFs up to 25 MB each."), 413
         if request.path == "/api/split-pdf":

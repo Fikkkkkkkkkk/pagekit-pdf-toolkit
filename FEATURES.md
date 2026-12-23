@@ -11,7 +11,7 @@ Update the matching section whenever a tool's behavior changes, and add a sectio
 
 - **Several files at once:** the tools that turn one file into another (Word, PowerPoint, and Excel to PDF, PDF to PowerPoint, Excel, and Markdown, OCR, and Repair PDF), and Compress, Protect, Unlock, Rotate, Add page numbers, Watermark, PDF to JPG, and PDF to Word, take up to 20 files, 25 MB each. The same settings go to every file, and a page preview shows the first one; only Rotate shows the pages of all files. A file that cannot be opened moves behind the first readable one. They are processed one after another. Each result has its own download, and **Download all** puts them in one ZIP. One bad file does not stop the others. **Cancel** stops the whole row.
 
-All twenty-six available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
+All twenty-seven available PDF tools show progress from completed work units, and tools that upload to Flask show real upload progress from bytes sent. PDF to JPG additionally counts pages rendered in the browser. Cancel stops the client request and signals the backend to stop at its next processing boundary. Processing percentages reflect completed units, not elapsed time, and reach 100% only when the output response is ready. Progress records are held in this Flask process, so a multiworker deployment would need worker affinity or a shared progress store.
 
 ## Organize
 
@@ -142,6 +142,19 @@ Each slide becomes one page. Hidden slides and speaker notes are left out. Anima
 4. Choose **Convert to PDF**, look through the pages, then choose **Download PDF**.
 
 Sheets that are not hidden are converted, with their charts. The PDF shows the results of formulas. Formulas that fetch from the web, another program, or another workbook are not run: the value Excel last saved is shown. A page can hold a row or two more or less than in Excel; one test workbook gave 5 pages where Excel gave 6. It otherwise works like Word to PDF, with the same limits and safety rules.
+
+### HTML to PDF
+
+1. Install Google Chrome where the backend runs (see README.md), start both servers, and open **HTML to PDF** from the catalog.
+2. Type the address of a public web page, or choose one `.html` or `.htm` file, up to 25 MB.
+3. Choose the screen width (320 to 1920 px), paper size (A4, A3, A5, US Letter), direction, and margin. **Make one long page** avoids page breaks.
+4. Choose **Convert to PDF**, look through the pages, then choose **Download PDF**.
+
+The PDF looks like the page on that screen, with text that can be selected and links that work. PageKit scrolls through the page first, so that pictures further down load. Menus that stay in place on the screen appear once instead of on every page. Most pages took 3 to 20 seconds.
+
+Limits: pages behind a sign-in do not work, some websites refuse automatic visitors, and cookie messages and ads can be in the PDF. An uploaded file cannot use pictures or styles stored beside it on the computer. A page gets 90 seconds and 150 MB of downloads. One long page ends at about 5 meters of paper, and the rest goes on another page. The website sees the server's address, not the visitor's.
+
+Safety: the page can reach only public web servers on ports 80 and 443. The server's own files, programs, and network are out of reach for it. Each conversion gets a new, empty Chrome profile that is deleted afterwards. Addresses are never logged.
 
 ### PDF to Markdown
 
