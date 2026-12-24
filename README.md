@@ -67,6 +67,12 @@ npm run dev
 
 Open the address that Vite prints, usually `http://localhost:5173`. No environment variables or database are needed. If PowerShell blocks `npm`, use `npm.cmd`.
 
+**Next time**, one command from the project folder starts both and opens the browser. Close its window to stop PageKit.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start-pagekit.ps1
+```
+
 ### Extra programs for some tools
 
 Most tools work without these. Install them on the computer that runs the backend; visitors need only a browser.

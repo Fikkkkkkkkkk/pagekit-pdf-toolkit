@@ -169,6 +169,7 @@ Choose tool → select files → preview/options → process → download. Each 
 - A user can complete the task end to end on supported file examples without an account.
 
 ## Change log
+- 2026-12-24: At the user's request, added `start-pagekit.ps1` for Windows. It starts the backend and frontend, reachable from this computer only, opens the browser when both answer, and stops them with its window.
 - 2026-12-24: At the user's request, moved PDF to PDF/A into the active release at level 2b, with veraPDF and Java on the server as new required programs for that tool.
 - 2026-12-24: At the user's request, README.md became an introduction for visitors on GitHub, with highlights, screenshots of a made-up document, and setup.
 - 2026-12-24: At the user's request, moved HTML to PDF into the active release, with Google Chrome on the server as a new required program for that tool. It takes a public web address or an HTML file, with the screen width, paper, direction, margin, and one-long-page choices. Private addresses are refused.

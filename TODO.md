@@ -64,6 +64,7 @@ Nothing is scheduled. The remaining tools below wait for the user.
 
 ## Done
 
+- [x] 2026-12-24: Added `start-pagekit.ps1`, which starts PageKit and opens it in the browser, and a Desktop shortcut to it (at the user's request).
 - [x] 2026-12-24: Added PDF to PDF/A (level 2b), with every result checked by veraPDF (at the user's request).
 - [x] 2026-12-24: Rewrote README.md for visitors on GitHub, with screenshots (at the user's request).
 
