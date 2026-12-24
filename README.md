@@ -35,8 +35,6 @@
 | **Security and review** | Protect, Unlock, Sign (a visual signature), Redact, Compare two PDFs |
 | **Scans** | OCR for scanned PDFs |
 
-[FEATURES.md](FEATURES.md) explains how each tool works and what its limits are.
-
 ## Get started
 
 You need **Node.js** 20.19+ or 22.12+ with npm, and **Python** 3.10+. The commands below are for Windows PowerShell.
@@ -114,10 +112,3 @@ npm run build
 - Conversions are not perfect. Check the result before you hand it in, above all for scans and complex layouts.
 - Sign PDF places a picture of a signature. It is not a certified digital signature.
 - HTML to PDF is the one tool that goes online: it opens the web page you ask for.
-
-## More documentation
-
-- [FEATURES.md](FEATURES.md): how to use each tool, and its limits
-- [DESIGN.md](DESIGN.md): goals, technical decisions, privacy rules, and the change log
-- [TODO.md](TODO.md): what is planned and what is done
-- [CLAUDE.md](CLAUDE.md): working rules for AI coding assistants
